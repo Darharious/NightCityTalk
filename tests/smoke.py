@@ -662,8 +662,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     assert "test_boxing_idle" in context[1]
     assert all(fact in context[1] for fact in ("Пригнулся","Испуган","Куртка","Пистолет","Рядом: Misty"))
     base = ("livetts", "denis", "casual", 1.0)
-    assert service.delivery_profile(base, context[1]) == ("испуг", ("livetts", "denis", "casual", 1.22))
+    assert service.delivery_profile(base, context[1]) == ("испуг", ("livetts", "denis", "casual", 1.2))
     assert service.delivery_profile(base, "Подача реплики: боевое напряжение")[1] == ("livetts", "denis", "formal", 1.16)
+    for mood, base_speed, requested, sent in (("ослабленно", 1, 0.82, 0.9), ("боевое напряжение", 1.04, 1.206, 1.2)):
+        record = {}
+        _, profile = service.delivery_profile(("livetts", "sergey", "", base_speed), "Подача реплики: " + mood,
+                                              lambda event, **fields: record.update(fields))
+        assert profile[3] == record["speed"] == sent and record["requested_speed"] == requested
     assert service.delivery_profile(base, "Подача реплики: спокойно")[1] == base
     assert context[0] == "Female" and "Sitting" in context[1]
     with patch.object(cloud, "complete", side_effect=[{"action":"none"}, {"reply":"Сижу.","memory":"Ви заходил."}]) as llm:
@@ -1050,6 +1055,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     for phrase in ("Не хочешь пойти с одного чижика скальп снять?", "Я не предлагаю тебе нападать"):
         with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":phrase,"combat_scope":"third_party_now"}):
             assert cloud.intent(phrase, "follow") == "none"
+    with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":"положим","combat_scope":"third_party_now"}):
+        assert cloud.intent("Мы их положим и шмот поделим", "inactive") == "none"
+    for activity, expected in [("attack_target: нет активного боевого ИИ", "не смогу прикрыть"),
+                               ("attack_target: нужна другая активная цель под прицелом", "Покажи")]:
+        with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"}):
+            reply, _, action = cloud.reply("viktor", "атакуй Дакоту", [], "follow", activity=activity)
+            assert action == "none" and expected in reply
+    with patch.object(cloud,"complete",side_effect=[{"action":"none"}, {"reply":"Я ещё повоюю!", "memory":""}]):
+        assert cloud.reply("viktor", "Что скажешь?", [], activity="Выведен из боя")[0] == "Всё, с меня хватит. Я больше не дерусь."
+    with patch.object(service,"post",side_effect=service.urllib.error.URLError(TimeoutError())):
+        try:
+            cloud.complete([], 0, 100)
+        except service.DialogueError as exc:
+            assert "модель не ответила вовремя" in str(exc)
+        else:
+            raise AssertionError("Expected LLM timeout")
     for decision,available,expected in [("none",True,"none"),("attack_target",True,"attack_target"),("attack_target",False,"none")]:
         phrase="Вик, атакуй его"
         with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},

@@ -799,9 +799,11 @@ local function snapshot(item, aim, aimedDrop)
       for i, drop in ipairs(item.drops) do actions[#actions+1] = "pickup #" .. i .. " " .. drop.name end
     end
     if not item.offer.fight then actions[#actions+1] = down and "fight: выведен из боя" or "fight: игра не подтвердила возможность боя с Ви" end
-    actions[#actions+1] = item.attackId and "attack_target доступно" or
+    local attackStatus = item.attackId and "attack_target доступно" or
       ((mode ~= "follow" and mode ~= "wait") and "attack_target: нужен спутник" or
       (not interactions.canDefend(npc) and "attack_target: нет активного боевого ИИ с отслеживанием цели" or "attack_target: нужна другая активная цель под прицелом"))
+    actions[#actions+1] = attackStatus
+    if not item.attackId then facts[#facts+1] = attackStatus end
   end
   local summary = table.concat(actions, " | ")
   print("[NightCityTalk] npc.actions " .. summary)
@@ -992,6 +994,9 @@ local function address(phrase, aim, voice)
       trace.write("turn.unavailable", item.name .. " " .. reason)
       return nil, reason
     end
+    local pos = item.entity:GetWorldPosition()
+    local distance = math.sqrt((pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2)
+    trace.write("turn.distance", string.format("%s id=%s via=%s distance_m=%.2f", item.name, key(item.entity:GetEntityID()), method, distance))
     return item, nil, method
   end
   local first, item = next(matches)
@@ -1093,7 +1098,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.75 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.76 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
