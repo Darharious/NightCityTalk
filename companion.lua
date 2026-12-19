@@ -453,9 +453,9 @@ function M.defend(attacker, reasonCode)
   local id = attacker:GetEntityID().hash
   if id == s.entityID.hash or id == player:GetEntityID().hash then return end
   local reason = distressed(s.npc)
-  if reason ~= "Surrender" and (reason == "Flee" or reason == "Panic") and interactions.canDefend(s.npc) then reason = nil end
+  if reason ~= "Surrender" and (reason == "Flee" or reason == "Panic") and interactions.canFight(s.npc) then reason = nil end
   if not reason and not s.npc:IsActive() then reason = "inactive" end
-  if not reason and not interactions.canDefend(s.npc) then reason = "no combat capability" end
+  if not reason and not interactions.canFight(s.npc) then reason = "no combat capability" end
   if reason then
     if s.defenseSkip ~= reason then trace.write("defense.skipped", tostring(reason)); s.defenseSkip = reason end
     return
@@ -483,6 +483,7 @@ function M.defend(attacker, reasonCode)
     weaponMissing = ok and outcome == "no inventory weapon"
     trace.write("defense.weapon", tostring(outcome))
   end
+  trace.write("defense.requestCombatBegin", tostring(id))
   local changed, err = pcall(function()
     NPCPuppet.ChangeHighLevelState(s.npc, gamedataNPCHighLevelState.Combat)
   end)
@@ -532,7 +533,7 @@ function M.attack(item)
   local ok, started = pcall(function()
     if not session or not item.attackId or session.entityID.hash ~= item.entityID.hash then return end
     local target = Game.FindEntityByID(item.attackId)
-    if not target or not target:IsAttached() or not target:IsActive() or not interactions.canDefend(session.npc) then return end
+    if not target or not target:IsAttached() or not target:IsActive() or not interactions.canFight(session.npc) then return end
     if distance(target:GetWorldPosition(), Game.GetPlayer():GetWorldPosition()) > 35 then return end
     return M.defend(target, "order")
   end)

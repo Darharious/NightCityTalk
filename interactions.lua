@@ -154,16 +154,6 @@ function M.activeWeapon(npc)
   if not loot then return weapon end
 end
 
-function M.canDefend(npc)
-  if M.canFight(npc) then return true end
-  return attempt(function()
-    if not npc:IsActive() or not npc:GetTargetTrackerComponent() then return false end
-    local held = M.activeWeapon(npc)
-    local kind = held and tostring(RPGManager.GetItemType(held:GetItemID())):match("Wea_[%w_]+")
-    return (kind ~= nil and kind ~= "Wea_Fists") or inventory(npc) ~= nil
-  end) == true
-end
-
 function M.drawForDefense(npc)
   local current = M.activeWeapon(npc)
   if current then
@@ -172,13 +162,6 @@ function M.drawForDefense(npc)
   end
   local weapon = inventory(npc)
   if not weapon then return "no inventory weapon" end
-  local slotted = attempt(function()
-    local ts, slot = Game.GetTransactionSystem(), TweakDBID.new("AttachmentSlots.WeaponRight")
-    if not ts:GetItemInSlot(npc,slot) then
-      return ts:AddItemToSlot(npc,slot,weapon.id,true)
-    end
-  end)
-  if slotted then return "inventory item assigned to WeaponRight " .. weapon.kind end
   return equip(npc,weapon) and ("requested " .. weapon.kind) or "equip rejected"
 end
 

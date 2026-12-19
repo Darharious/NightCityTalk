@@ -1025,7 +1025,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             command("Подожди", "wait")
         lua.execute("hit(actor,10); hit(foe,0); assert(victim==nil)")
         g.capable = False
-        lua.execute("hit(foe,10); assert(victim==nil)")
+        lua.execute("""
+          local previous=GameObject.GetActiveWeapon
+          local originalType=RPGManager.GetItemType
+          local originalTracker=actor.GetTargetTrackerComponent
+          GameObject.GetActiveWeapon=function() return {GetItemID=function() return "katana" end} end
+          RPGManager.GetItemType=function(id) if id=="katana" then return "Wea_Katana" end;return originalType(id) end
+          actor.GetTargetTrackerComponent=function() return {} end
+          assert(not require("interactions").canFight(actor))
+          local prior=issued
+          hit(foe,10)
+          assert(not victim and issued==prior and not require("companion").isDefending(actor))
+          actor.GetTargetTrackerComponent=originalTracker
+          RPGManager.GetItemType=originalType
+          GameObject.GetActiveWeapon=previous
+        """)
         g.capable = True
         lua.execute("hit(foe,10); assert(victim==foe and lastCommand=='AIEquipCommand')")
         g.events.onUpdate(0.6)

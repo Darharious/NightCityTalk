@@ -821,7 +821,7 @@ local function snapshot(item, aim, aimedDrop)
   end
   if aim and aim.hash ~= item.entityID.hash and not down and (mode == "follow" or mode == "wait") then
     local target = read(function() return Game.FindEntityByID(aim) end)
-    if target and read(function() return target:IsNPC() and target:IsActive() end) and interactions.canDefend(npc) then
+    if target and read(function() return target:IsNPC() and target:IsActive() end) and interactions.canFight(npc) then
       trace.write("turn.aimTarget", item.name .. " -> " .. describe(target).name .. " id=" .. tostring(aim.hash))
       item.attackId = aim
       facts[#facts+1] = "доступно attack_target: цель под прицелом — " .. describe(target).name
@@ -841,7 +841,7 @@ local function snapshot(item, aim, aimedDrop)
     if not item.offer.fight then actions[#actions+1] = down and "fight: выведен из боя" or "fight: игра не подтвердила возможность боя с Ви" end
     local attackStatus = item.attackId and "attack_target доступно" or
       ((mode ~= "follow" and mode ~= "wait") and "attack_target: нужен спутник" or
-      (not interactions.canDefend(npc) and "attack_target: нет активного боевого ИИ с отслеживанием цели" or "attack_target: нужна другая активная цель под прицелом"))
+      (not interactions.canFight(npc) and "attack_target: нет активного боевого ИИ с отслеживанием цели" or "attack_target: нужна другая активная цель под прицелом"))
     actions[#actions+1] = attackStatus
     if not item.attackId then facts[#facts+1] = attackStatus end
   end
@@ -1151,7 +1151,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.82 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.83 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
