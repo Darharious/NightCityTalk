@@ -1180,6 +1180,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         IsPathfindingFailed=function() return false end} end
       restoreMove=function() NewObject=new; actor.GetMovePolicesComponent=nil end
     """)
+    g.crowdActor, g.queued = True, False
+    lua.execute('pos={x=2,y=0,z=0}')
+    command("Идём", "follow")
+    for _ in range(24):
+        g.events.onUpdate(0.5)
+    assert not g.activePolicy
+    for i in range(24):
+        lua.execute(f"pos={{x=16,y={i%2},z=0}}")
+        g.events.onUpdate(0.5)
+    assert g.activePolicy and lua.eval('require("companion").reportedMode(actor)=="follow_pending"')
+    lua.execute('pos={x=12,y=0,z=0}')
+    g.events.onUpdate(0.5)
+    assert lua.eval('require("companion").reportedMode(actor)=="follow"')
+    command("Возвращайся", "home")
+    assert not g.activePolicy
+    lua.execute('pos={x=2,y=0,z=0}')
     for is_crowd in (True, False):
         g.crowdActor = is_crowd
         g.queued = True

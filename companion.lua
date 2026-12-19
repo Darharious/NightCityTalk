@@ -71,6 +71,7 @@ local function finishDefense(s)
 end
 local function stop(s)
   s.resumeAge = nil
+  s.streetOrigin, s.streetAge = nil, 0
   if s.policy then
     s.movement:PopPolicies(s.policy)
     s.policy, s.movement = nil, nil
@@ -265,12 +266,12 @@ function M.installFearHooks()
   end)
 end
 
-local function startNavigation(s, player, queueExpired)
-  if s.riseTime and not s.ai:IsPlayerCompanion() and (not queueExpired or Game.GetWorkspotSystem():IsActorInWorkspot(s.npc)) then
+local function startNavigation(s, player, allowStreetRecovery)
+  if s.riseTime and not s.ai:IsPlayerCompanion() and (not allowStreetRecovery or Game.GetWorkspotSystem():IsActorInWorkspot(s.npc)) then
     trace.write("follow.workspotNavigationSkipped", tostring(s.entityID.hash))
     return false
   end
-  if s.streetFollower and not queueExpired then
+  if s.streetFollower and not allowStreetRecovery then
     trace.write("follow.streetNavigationSkipped", tostring(s.entityID.hash) .. " turn=" .. tostring(s.turn))
     return false
   end
@@ -973,6 +974,25 @@ local function monitor(s, seconds)
   end
   s.queueAge, s.queueRetried, s.queueGrace = 0, nil, nil
   local travel = s.mode == "follow" and distance(pos, player:GetWorldPosition()) > 4
+  if travel and s.streetFollower and state == AICommandState.Executing and not s.defense
+      and not (player.IsInCombat and player:IsInCombat()) then
+    local goal = player:GetWorldPosition()
+    if not s.streetOrigin or distance(s.streetOrigin, goal) - distance(pos, goal) >= 1 then
+      s.streetOrigin, s.streetAge = pos, 0
+    else
+      s.streetAge = s.streetAge + seconds
+    end
+    if s.streetAge >= 10 then
+      trace.write("follow.streetStalled", string.format("%s turn=%s gap=%.1fm noProgress=%.1fs",
+        tostring(s.entityID.hash), tostring(s.turn), distance(pos, goal), s.streetAge))
+      stop(s)
+      if startNavigation(s, player, true) then return end
+      M.release()
+      return "Персонаж не смог построить маршрут до тебя.", npc
+    end
+  else
+    s.streetOrigin, s.streetAge = nil, 0
+  end
   if travel and distance(pos, s.last) < 0.15 then s.still = s.still + seconds else s.still = 0; s.last = pos end
   if state == AICommandState.Failure or state == AICommandState.Interrupted or state == AICommandState.Cancelled
       or state == AICommandState.Success or s.still >= 12 then
