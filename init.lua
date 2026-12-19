@@ -384,7 +384,7 @@ local modelSetting, modelDraft, overlayOpen = "", "", false
 -- change the snapshot referenced by an earlier save.
 local companionFact = "nightcitytalk_companion_snapshot"
 local restoreAge, stableActor = 0, nil
-local lastRestore
+local lastRestore, restoredIdentity
 local function saveCompanion(action, npc, before)
   local quests = Game.GetQuestsSystem()
   local snapshot = quests:GetFactStr(companionFact)
@@ -403,11 +403,12 @@ local function saveCompanion(action, npc, before)
     return
   end
   if companion.intent(npc) ~= action then return end
-  for row in db:nrows("SELECT actor,hash,mode FROM companion_snapshots WHERE id=" .. snapshot) do
-    if row.actor == actor and row.hash == hash and row.mode == action then return end
+  local profile = describe(npc).id
+  for row in db:nrows("SELECT profile,actor,hash,mode FROM companion_snapshots WHERE id=" .. snapshot) do
+    if row.actor == actor and row.hash == hash and row.mode == action and row.profile == profile then return end
   end
-  assert(db:exec("INSERT INTO companion_snapshots(actor,hash,mode) VALUES(" ..
-    quote(actor) .. "," .. quote(hash) .. "," .. quote(action) .. ")") == 0)
+  assert(db:exec("INSERT INTO companion_snapshots(actor,hash,mode,profile) VALUES(" ..
+    quote(actor) .. "," .. quote(hash) .. "," .. quote(action) .. "," .. quote(profile) .. ")") == 0)
   quests:SetFactStr(companionFact, db:last_insert_rowid())
   restoreAge = nil
   trace.write("companion.saved", action .. " " .. actor)
@@ -438,7 +439,26 @@ local function restoreCompanion(dt)
         and clipClock - stableActor.since < 8 then return end
     lastRestore = {snapshot=snapshot, at=clipClock}
     restoreAge = nil
-    if row.mode=="follow" and proxy.enabled and proxy.recruit(describe(npc),companion) then return end
+    local prefix = "npc:" .. row.hash .. ":"
+    local profile = row.profile
+    if not profile then
+      -- Older saves recorded the actor ID only. Recover an unambiguous name from this campaign.
+      for old in db:nrows("SELECT DISTINCT npc FROM turns WHERE campaign=" .. quote(campaign) ..
+          " AND npc LIKE " .. quote(prefix .. "%") .. " AND npc!=" .. quote(prefix .. "Житель Найт-Сити") ..
+          " AND status='done' LIMIT 2") do
+        if profile then profile = nil; break end
+        profile = old.npc
+      end
+    end
+    if profile and profile:sub(1,#prefix)==prefix then
+      restoredIdentity = {hash=row.hash, actor=row.actor, profile=profile, name=profile:sub(#prefix+1)}
+      trace.write("companion.restoredName", restoredIdentity.name .. " id=" .. row.hash)
+    end
+    if row.mode=="follow" then
+      local ok, reply=pcall(proxy.recruit,describe(npc),companion)
+      if ok and reply then return end
+      if not ok then trace.write("follow.proxyError",tostring(reply)) end
+    end
     companion.act(row.mode, id, nil, true)
     trace.write("companion.restored", row.actor .. " wanted=" .. row.mode .. " actual=" .. companion.mode(npc))
   end
@@ -862,6 +882,10 @@ describe = function(npc)
   end
   name = name or resolve(read(function() return npc:GetTweakDBFullDisplayName(false) end))
     or resolve(read(function() return npc:GetTweakDBDisplayName(false) end)) or live or "Житель Найт-Сити"
+  if restoredIdentity and generic[name] and tostring(npc:GetEntityID().hash)==restoredIdentity.hash
+      and combatKey(npc)==restoredIdentity.actor then
+    name=restoredIdentity.name
+  end
   -- Restrict locale-dependent lowercasing to ASCII to preserve UTF-8 bytes.
   local key = name:gsub("[A-Z]", string.lower):gsub("В", "в"):gsub("М", "м"):gsub("О", "о")
   for id, aliases in pairs(profiles) do
@@ -1106,7 +1130,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.77 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.78 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1151,6 +1175,7 @@ registerForEvent("onInit", function()
     if not ok then trace.write("observer.error", class .. " " .. tostring(err)) end
   end
   Observe("PlayerPuppet", "OnDetach", function()
+    restoredIdentity=nil
     proxy.reset()
     requestedClips = {}
     interactions.clearTruces()
@@ -1215,6 +1240,13 @@ registerForEvent("onInit", function()
     if not columns[col] then db:exec("ALTER TABLE turns ADD COLUMN " .. col .. " TEXT NOT NULL DEFAULT ''") end
   end
   db:exec("CREATE TABLE IF NOT EXISTS companion_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, hash TEXT, mode TEXT)")
+  local hasProfile=false
+  for col in db:nrows("PRAGMA table_info(companion_snapshots)") do
+    if col.name=="profile" then hasProfile=true end
+  end
+  if not hasProfile then assert(db:exec("ALTER TABLE companion_snapshots ADD COLUMN profile TEXT")==0) end
+  db:exec("CREATE TABLE IF NOT EXISTS crowd_settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL)")
+  for pref in db:nrows("SELECT enabled FROM crowd_settings WHERE id=1") do proxy.enabled=tonumber(pref.enabled)==1 end
   db:exec("CREATE TABLE IF NOT EXISTS payment_receipts (turn INTEGER PRIMARY KEY, campaign TEXT, actor TEXT, amount INTEGER)")
   db:exec("CREATE INDEX IF NOT EXISTS receipts_by_actor ON payment_receipts(campaign,actor,turn)")
   db:exec("CREATE TABLE IF NOT EXISTS combat_memory (campaign TEXT, actor TEXT, kind TEXT, PRIMARY KEY(campaign,actor,kind))")
@@ -1469,7 +1501,11 @@ registerForEvent("onDraw", function()
   if overlayOpen then
     ImGui.Begin("Настройки NightCityTalk")
     if read(function() return Game.GetDynamicEntitySystem():IsReady() end) then
-      proxy.enabled=ImGui.Checkbox("Эксперимент: создать спутника при согласии",proxy.enabled)
+      local enabled=ImGui.Checkbox("Эксперимент: создать спутника при согласии",proxy.enabled)
+      if enabled~=proxy.enabled then
+        db:exec("INSERT OR REPLACE INTO crowd_settings VALUES(1," .. (enabled and 1 or 0) .. ")")
+        proxy.enabled=enabled
+      end
     end
     if companion.target() then
       for _, seat in ipairs({{"Спереди справа","seat_front_right"},{"Сзади слева","seat_back_left"},{"Сзади справа","seat_back_right"}}) do

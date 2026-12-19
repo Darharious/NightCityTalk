@@ -1,6 +1,6 @@
 -- Optional Codeware stand-in. Never delete or disable an ambient actor.
 local trace=require("trace")
-local M={enabled=false}
+local M={enabled=true}
 local candidate
 
 function M.reset()
@@ -14,17 +14,26 @@ end
 
 -- Start the request on the consent turn, before assigning any AI role to the source.
 function M.recruit(item,companion,turn)
-  if not M.enabled or companion.target() then return end
+  if not M.enabled then trace.write("follow.proxySkipped","disabled"); return end
+  if companion.target() then trace.write("follow.proxySkipped","companion already active"); return end
   if candidate then return "Подожди, смена спутника ещё не завершена." end
   local npc=item.entity
-  if not item.id:match("^npc:") or not npc:IsCrowd() or npc:IsVendor() or npc.m_markAsQuest then return end
+  if not item.id:match("^npc:") then return end
+  local crowd = npc:IsCrowd()
+  if not crowd then
+    local ok, fromRecord = pcall(function() return npc:GetRecord():IsCrowd() end)
+    crowd = ok and fromRecord
+  end
+  if not crowd or npc:IsVendor() or npc.m_markAsQuest then
+    trace.write("follow.proxySkipped","not eligible crowd actor"); return
+  end
+  local sys=Game.GetDynamicEntitySystem and Game.GetDynamicEntitySystem()
+  if not sys or not sys:IsReady() then trace.write("follow.proxySkipped","Codeware unavailable"); return end
   local player=Game.GetPlayer()
   if not npc:IsAttached() or not npc:IsActive() or npc:IsDead() or player:IsInCombat()
-      or player:GetMountedVehicle() or require("interactions").questReason(npc) then return end
+      or player:GetMountedVehicle() or require("interactions").questReason(npc) then trace.write("follow.proxySkipped","actor or player busy"); return end
   local scene=Game.GetSceneSystem():GetScriptInterface()
-  if scene:IsEntityInScene(player:GetEntityID()) or scene:IsEntityInDialogue(npc:GetEntityID()) then return end
-  local sys=Game.GetDynamicEntitySystem()
-  if not sys or not sys:IsReady() then return end
+  if scene:IsEntityInScene(player:GetEntityID()) or scene:IsEntityInDialogue(npc:GetEntityID()) then trace.write("follow.proxySkipped","scene or dialogue active"); return end
   local c={source=npc:GetEntityID(), record=npc:GetRecordID(), appearance=npc:GetCurrentAppearanceName(),
     name=item.name, profile=item.id, age=0, turn=turn}
   local spec=NewObject("DynamicEntitySpec")

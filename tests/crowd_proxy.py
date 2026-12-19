@@ -35,8 +35,11 @@ local comp={target=function() return active end,intent=function(npc) if npc==act
   act=function(_,id) assert(id==copy); active=standin end,release=function() active=nil end}
 local function tick() return proxy.tick(1,comp,false) end
 local item={entity=source,id="npc:7:Тест",name="Тест"}
+assert(proxy.enabled); proxy.enabled=false
 assert(not proxy.recruit(item,comp)); assert(creates==0)
 proxy.enabled=true
+source.IsCrowd=function() return false end
+source.GetRecord=function() return {IsCrowd=function() return true end} end
 assert(proxy.recruit(item,comp)); assert(creates==1 and not active)
 proxy.recruit(item,comp); assert(creates==1)
 assert(tick()==standin and proxy.sourceOfActiveCopy(original))

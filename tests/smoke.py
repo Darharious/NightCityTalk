@@ -512,7 +512,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     assert following and waiting and following != waiting
     command("Вернись к работе", "home")
     assert g.saveFacts[fact] == 0
-    for snapshot, expected in [(waiting, "wait"), (0, "inactive"), (following, "follow")]:
+    g.actorName = "Абдул Сони"
+    command("Идём", "follow")
+    named = g.saveFacts[fact]
+    assert db.execute("SELECT profile FROM companion_snapshots WHERE id=?", (named,)).fetchone()[0] == "npc:7:Абдул Сони"
+    g.actorName = "Житель Найт-Сити"
+    for snapshot, expected in [(named, "follow"), (waiting, "wait"), (0, "inactive"), (following, "follow")]:
         g.handlers["PlayerPuppet.OnDetach"]()
         lua.execute("currentRole=originalRole; interactionOn=true; blocked=false")
         g.saveFacts[fact] = snapshot
@@ -523,6 +528,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         g.events.onUpdate(2)
         g.events.onUpdate(2)
         assert lua.eval('require("companion").mode()') == expected
+        if snapshot == named:
+            g.prompt, g.sending = "Абдул, ты тут?", True
+            g.pick()
+            g.events.onDraw()
+            g.sending = False
+            row = db.execute("SELECT npc FROM turns ORDER BY id DESC LIMIT 1").fetchone()
+            assert row[0] == "npc:7:Абдул Сони"
+            db.execute("UPDATE turns SET status='done' WHERE id=(SELECT MAX(id) FROM turns)")
+            g.events.onUpdate(0.1)
+            g.actorName = None
     g.lookDoor = False
     lua.execute("pos={x=12,y=0,z=0}")
     g.inScene = True
@@ -1086,6 +1101,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                      {"decision":"none","reply":"Покажи мне его."}, {"decision":"attack_target"}]):
         assert cloud.reply("npc:7:Абдул", "Абдул, атакуй его", [], "follow",
                            activity="доступно attack_target: цель под прицелом — Лука Лобанов")[2] == "attack_target"
+    with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},
+                     {"reply":"Ладно, атакуем. Готовься к драке!","memory":""},{"decision":"attack_target"}]):
+        assert cloud.reply("npc:7:Хью Райли","Хью, атакуй его",[],"follow",
+                           activity="доступно attack_target: цель под прицелом — Юрий Голубев")[2]=="attack_target"
     for decision,available,expected in [("none",True,"none"),("attack_target",True,"attack_target"),("attack_target",False,"none")]:
         phrase="Вик, атакуй его"
         with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},

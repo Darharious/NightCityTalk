@@ -551,8 +551,6 @@ class Alice:
         payment_request = action == "pay"
         if action in ("pay", "draw", "fight", "drop", "truce", "attack_target"):
             decision = result.get("decision")
-            if action == "attack_target" and decision != "attack_target":
-                decision = "none"
             if choices and decision not in ("none", *choices):
                 # A missing decision is a malformed response, not an NPC declining.
                 repair = self.complete([{"role": "system", "content":
@@ -560,6 +558,9 @@ class Alice:
                     + ", ".join(("none", *choices)) + " и целым amount при pay. Отказ или неясность — none."},
                     {"role":"user","content":json.dumps({"предложение":prompt, "ответ NPC":reply}, ensure_ascii=False)}], 0, 256)
                 decision, result = repair.get("decision"), repair
+                self.trace("turn.decisionRepair", intent=action, decision=decision)
+                if action == "attack_target" and decision == "none":
+                    return "Я пас.", previous_memory, "none"
                 if decision not in ("none", *choices):
                     return "Не удалось уточнить решение персонажа.", previous_memory or "Ви обратился к персонажу.", "none"
             action = decision if decision in choices else "none"
