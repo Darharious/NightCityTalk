@@ -12,13 +12,17 @@ local source={GetEntityID=function() return original end,IsCrowd=function() retu
   IsActive=function() return true end,IsDead=function() return false end,IsVendor=function() return false end,
   GetRecordID=function() return "Character.test" end,GetCurrentAppearanceName=function() return "casual" end,
   IsAttached=function() return true end}
-local standin={GetEntityID=function() return copy end,IsActive=source.IsActive,IsAttached=source.IsAttached}
+local standin={GetRecordID=source.GetRecordID,GetEntityID=function() return copy end,IsActive=source.IsActive,IsAttached=source.IsAttached}
 local active,present=nil,true
 local creates,deletes=0,0
+source.GetWorldPosition=function() return 'source position' end
+source.GetWorldOrientation=function() return 'source orientation' end
+source.GetEntity=function() return {Destroy=function() assert(active==standin and present); present=false end} end
+CName={new=function(v) return v end}
 local sys={IsReady=function() return true end,GetEntity=function() return standin end,
   IsManaged=function(_,id) return id==copy end,
   CreateEntity=function(_,spec)
-    assert(present and spec.alwaysSpawned and not spec.persistSpawn and spec.appearanceName=="casual")
+    assert(present and spec.alwaysSpawned and spec.persistSpawn and spec.position=='source position' and spec.orientation=='source orientation' and spec.appearanceName=="casual")
     creates=creates+1; return copy
   end,
   DeleteEntity=function(_,id) assert(id==copy); deletes=deletes+1; return true end}
@@ -62,10 +66,19 @@ npcDialogue=false
 assert(proxy.recruit(item,comp)); assert(creates==1 and not active)
 proxy.recruit(item,comp); assert(creates==1)
 assert(tick()==standin and proxy.sourceOfActiveCopy(original))
-assert(active==standin and proxy.identity(standin).profile==item.id)
+assert(not present and active==standin and proxy.identity(standin).profile==item.id)
 for i=1,8 do tick() end
 assert(creates==1 and deletes==0 and active==standin)
 active=nil; tick(); assert(deletes==1 and not proxy.identity(standin))
-source.m_markAsQuest=true; assert(not proxy.recruit(item,comp) and creates==1)
+sys.IsRestored=function() return true end
+sys.GetTaggedID=function(_,tag) assert(tag=='NightCityTalk_7'); return copy end
+assert(proxy.restore({hash='7',profile=item.id,mode='follow'},nil))
+assert(tick()==standin and creates==1 and proxy.identity(standin).name==item.name)
+active=nil; tick(); assert(deletes==2)
+present=true
+comp.act=function() end
+assert(proxy.recruit(item,comp)); tick(); tick()
+assert(present and creates==2 and deletes==3)
+source.m_markAsQuest=true; assert(not proxy.recruit(item,comp) and creates==2)
 """)
-print("PASS: immediate consent, no duplicate request, original retains routine, release, quest exclusion")
+print("PASS: immediate consent, no duplicate request, source retired after binding, release, quest exclusion")

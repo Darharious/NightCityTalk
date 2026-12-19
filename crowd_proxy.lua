@@ -1,4 +1,4 @@
--- Optional Codeware stand-in. Never delete or disable an ambient actor.
+-- Swap a free crowd actor only after its managed replacement accepts the role.
 local trace=require("trace")
 local M={enabled=true}
 local candidate
@@ -59,13 +59,13 @@ function M.recruit(item,companion,turn)
   local c={source=npc:GetEntityID(), record=npc:GetRecordID(), appearance=npc:GetCurrentAppearanceName(),
     name=item.name, profile=item.id, age=0, turn=turn}
   local spec=NewObject("DynamicEntitySpec")
-  local p=player:GetWorldPosition()
-  local f=player:GetWorldForward()
+  c.sourceHash=tostring(c.source.hash)
+  spec.tags={CName.new('NightCityTalk_'..c.sourceHash)}
   spec.recordID,spec.appearanceName=c.record,c.appearance
-  spec.position=Vector4.new(p.x-1.6*f.x,p.y-1.6*f.y,p.z,1)
-  spec.orientation=player:GetWorldOrientation()
+  spec.position=npc:GetWorldPosition()
+  spec.orientation=npc:GetWorldOrientation()
   spec.alwaysSpawned,spec.spawnInView,spec.active=true,true,true
-  spec.persistSpawn,spec.persistState=false,false
+  spec.persistSpawn,spec.persistState=true,true
   local id=sys:CreateEntity(spec)
   if not id or not EntityID.IsDefined(id) then return "Движок отклонил создание спутника." end
   c.proxy=id
@@ -75,7 +75,7 @@ function M.recruit(item,companion,turn)
 end
 
 function M.sourceOfActiveCopy(id)
-  return candidate and candidate.bound and candidate.source.hash==id.hash
+  return candidate and candidate.bound and candidate.sourceHash==tostring(id.hash)
 end
 
 local function remove(c)
@@ -89,12 +89,27 @@ local function remove(c)
   return true
 end
 
-function M.tick(dt,companion)
+function M.restore(row,source)
+  if candidate then return true end
+  local sys=M.readySystem()
+  if not sys or not sys:IsRestored() then return false end
+  local id=sys:GetTaggedID(CName.new("NightCityTalk_"..row.hash))
+  if not id or not EntityID.IsDefined(id) then return false end
+  local npc=sys:GetEntity(id)
+  if not npc or not npc:IsAttached() or not npc:IsActive() then return false end
+  local prefix="npc:"..row.hash..":"
+  candidate={source=source,sourceHash=row.hash,proxy=id,profile=row.profile,
+    name=row.profile:sub(#prefix+1),age=0,mode=row.mode}
+  return true
+end
+
+function M.tick(dt,companion,onSwap)
   local c=candidate
   if not c then return end
   c.age=c.age+dt
   c.poll=(c.poll or 0)+dt
-  if c.poll<0.25 then return end
+  if c.mode and not c.bound and c.retryAt and c.age<c.retryAt then return end
+  if c.bound and c.poll<0.25 then return end
   c.poll=0
   local target=companion.target()
   local ours=target and target:GetEntityID().hash==c.proxy.hash
@@ -103,16 +118,49 @@ function M.tick(dt,companion)
     remove(c)
     return
   end
-  if c.bound then return end
+  if c.bound then
+    if c.checkRemoval then
+      local original=Game.FindEntityByID(c.source)
+      if not original or not original:IsAttached() then
+        trace.write("follow.sourceDetached",c.sourceHash)
+        c.checkRemoval=nil
+      elseif c.age-c.checkRemoval>2 then
+        trace.write("follow.sourceStillAttached",c.sourceHash)
+        c.checkRemoval=nil
+      end
+    end
+    return
+  end
   local sys=M.readySystem()
   if not sys then return end
   local npc=sys:GetEntity(c.proxy)
   if npc and npc:IsAttached() and npc:IsActive() then
-    companion.act("follow",c.proxy,c.turn,true)
-    c.bound=companion.intent(npc)=="follow"
+    local source=c.source and Game.FindEntityByID(c.source)
+    if source and source:GetRecordID()~=npc:GetRecordID() then source=nil end
+    local mode=c.mode or "follow"
+    if source and (source:IsVendor() or source.m_markAsQuest or require("interactions").questReason(source)
+        or Game.GetSceneSystem():GetScriptInterface():IsEntityInDialogue(c.source)) then
+      c.retire=true
+      return
+    end
+    companion.act(mode,c.proxy,c.turn,true)
+    c.bound=companion.intent(npc)==mode
+    if c.bound and source then
+      if onSwap then onSwap(source,npc) end
+      local ok,err=pcall(function() source:GetEntity():Destroy() end)
+      trace.write("follow.sourceRemoval",tostring(c.source.hash).." requested="..tostring(ok))
+      if ok then c.checkRemoval=c.age end
+      if not ok then
+        trace.write("follow.proxyError",tostring(err))
+        if onSwap then onSwap(npc,source) end
+        companion.release()
+        remove(c)
+        return
+      end
+    end
     trace.write("follow.proxyBound",tostring(c.bound))
     if c.bound then return npc end
-    c.retire=true
+    if c.mode then c.retryAt=c.age+3 else c.retire=true end
   elseif c.age>12 then
     trace.write("follow.proxyTimeout",tostring(c.proxy.hash))
     c.retire=true

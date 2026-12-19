@@ -223,7 +223,7 @@ local combatFacts = {
 }
 local function combatKey(npc)
   local origin=proxy.identity(npc)
-  local id = tostring((origin and origin.source or npc:GetEntityID()).hash)
+  local id = (origin and origin.sourceHash or tostring(npc:GetEntityID().hash))
   -- A display name can change when the player identifies a previously unnamed NPC.
   local ok, record = pcall(function() return TweakDBID.ToStringDEBUG(npc:GetRecordID()) end)
   if ok and type(record) == "string" then return id .. "/" .. record end
@@ -390,7 +390,7 @@ local function saveCompanion(action, npc, before)
   local snapshot = quests:GetFactStr(companionFact)
   local actor = combatKey(npc)
   local origin=proxy.identity(npc)
-  local hash=tostring((origin and origin.source or npc:GetEntityID()).hash)
+  local hash=(origin and origin.sourceHash or tostring(npc:GetEntityID().hash))
   if action == "home" then
     if before ~= "inactive" and companion.mode(npc) ~= "inactive" then return end
     for row in db:nrows("SELECT actor FROM companion_snapshots WHERE id=" .. snapshot) do
@@ -404,11 +404,11 @@ local function saveCompanion(action, npc, before)
   end
   if companion.intent(npc) ~= action then return end
   local profile = describe(npc).id
-  for row in db:nrows("SELECT profile,actor,hash,mode FROM companion_snapshots WHERE id=" .. snapshot) do
-    if row.actor == actor and row.hash == hash and row.mode == action and row.profile == profile then return end
+  for row in db:nrows("SELECT * FROM companion_snapshots WHERE id=" .. snapshot) do
+    if row.actor == actor and row.hash == hash and row.mode == action and row.profile == profile and (tonumber(row.managed)==1)==(origin~=nil) then return end
   end
-  assert(db:exec("INSERT INTO companion_snapshots(actor,hash,mode,profile) VALUES(" ..
-    quote(actor) .. "," .. quote(hash) .. "," .. quote(action) .. "," .. quote(profile) .. ")") == 0)
+  assert(db:exec("INSERT INTO companion_snapshots(actor,hash,mode,profile,managed) VALUES(" ..
+    quote(actor) .. "," .. quote(hash) .. "," .. quote(action) .. "," .. quote(profile) .. "," .. (origin and "1" or "0") .. ")") == 0)
   quests:SetFactStr(companionFact, db:last_insert_rowid())
   restoreAge = nil
   trace.write("companion.saved", action .. " " .. actor)
@@ -424,6 +424,10 @@ local function restoreCompanion(dt)
   for result in db:nrows("SELECT * FROM companion_snapshots WHERE id=" .. snapshot) do row = result end
   if row then
     local id = attachedIds[row.hash]
+    if tonumber(row.managed)==1 then
+      if proxy.restore(row,id) then restoreAge=nil end
+      return
+    end
     local npc = id and Game.FindEntityByID(id)
     if not npc or not npc:IsAttached() or not npc:IsActive() or combatKey(npc) ~= row.actor then
       stableActor = nil
@@ -570,6 +574,13 @@ local function snapshot(item, aim, aimedDrop)
   if down then facts[#facts+1] = down end
   if read(function() return StatusEffectSystem.ObjectHasStatusEffectOfType(npc, gamedataStatusEffectType.Wounded) end) then
     facts[#facts+1] = "Ранен"
+  end
+  local heat = read(function() return Game.GetPlayer():GetPreventionSystem():GetHeatStage() end)
+  local stars = tonumber(tostring(heat):match("Heat_([0-5])%f[^%d]")) or tonumber(heat)
+  if stars and stars >= 0 and stars <= 5 and stars == math.floor(stars) then
+    facts[#facts+1] = "Полицейский розыск собеседника: " .. stars .. "/5" .. (stars==0 and " (розыска нет)" or "")
+  else
+    facts[#facts+1] = "Уровень полицейского розыска собеседника неизвестен"
   end
   local playerCombat = read(function() return Game.GetPlayer():IsInCombat() end)
   if playerCombat ~= nil then facts[#facts+1] = playerCombat and "Собеседник в боевом режиме" or "Собеседник вне боевого режима" end
@@ -1131,7 +1142,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.80 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.81 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1241,10 +1252,12 @@ registerForEvent("onInit", function()
     if not columns[col] then db:exec("ALTER TABLE turns ADD COLUMN " .. col .. " TEXT NOT NULL DEFAULT ''") end
   end
   db:exec("CREATE TABLE IF NOT EXISTS companion_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, hash TEXT, mode TEXT)")
-  local hasProfile=false
+  local hasProfile,hasManaged=false,false
   for col in db:nrows("PRAGMA table_info(companion_snapshots)") do
     if col.name=="profile" then hasProfile=true end
+    if col.name=="managed" then hasManaged=true end
   end
+  if not hasManaged then assert(db:exec("ALTER TABLE companion_snapshots ADD COLUMN managed INTEGER DEFAULT 0")==0) end
   if not hasProfile then assert(db:exec("ALTER TABLE companion_snapshots ADD COLUMN profile TEXT")==0) end
   db:exec("CREATE TABLE IF NOT EXISTS crowd_settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL)")
   for pref in db:nrows("SELECT enabled FROM crowd_settings WHERE id=1") do proxy.enabled=tonumber(pref.enabled)==1 end
@@ -1281,13 +1294,17 @@ registerForEvent("onUpdate", function(dt)
     local ok, err = pcall(saveCompanion, "home", failedActor, "follow")
     if not ok then trace.write("companion.saveError", tostring(err)) end
   end
-  local proxyOk, recruited=pcall(proxy.tick,dt,companion)
+  local proxyOk, recruited=pcall(proxy.tick,dt,companion,function(source,npc)
+    if selected and selected.entity==source then selected.entity,selected.entityID=npc,npc:GetEntityID() end
+    if previewActors.target==source then previewActors.target=npc end
+    if playback and playback.actorKey==key(source:GetEntityID()) then playback.entity,playback.actorKey=npc,key(npc:GetEntityID()) end
+  end)
   if not proxyOk then
     if proxy.enabled then trace.write("follow.proxyError",tostring(recruited)) end
     proxy.enabled=false
   elseif recruited then
     lastId=recruited:GetEntityID()
-    local ok,err=pcall(saveCompanion,"follow",recruited,"inactive")
+    local ok,err=pcall(saveCompanion,companion.intent(recruited),recruited,"inactive")
     if not ok then trace.write("companion.saveError",tostring(err)) end
   end
   local lockOk = pcall(updateCompanionLock)

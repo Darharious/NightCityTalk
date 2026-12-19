@@ -454,10 +454,14 @@ local function update(s, player, seconds, stop)
     trace.write("ride.seated", tostring(r.slot))
   end
   if (r.asDriver or r.waitForPlayer) and not together and r.age > 60 then M.cancel(s); return false, true end
+  local speedLimit = 12
   if r.asDriver and together then
+    if (player.IsInCombat and player:IsInCombat()) or (s.npc.GetHighLevelStateFromBlackboard and require('interactions').inCombat(s.npc)) then speedLimit = 26 end
     local pin=marker()
     local old=r.destination
-    if pin and (not old or (pin.x-old.x)^2+(pin.y-old.y)^2+(pin.z-old.z)^2>1) then
+    local moved = pin and (not old or (pin.x-old.x)^2+(pin.y-old.y)^2+(pin.z-old.z)^2>1)
+    local speedChanged = r.driveCommand and not r.routeEnded and r.speedLimit ~= speedLimit
+    if moved or speedChanged or r.routeStopping then
       if r.driveCommand then
         if not r.routeStopping then
           cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
@@ -466,22 +470,23 @@ local function update(s, player, seconds, stop)
         local state=vehicle:GetAIComponent():GetCommandState(r.driveCommand)
         if state==AICommandState.Executing or state==AICommandState.Enqueued then return true end
       end
-      r.destination,r.driveCommand,r.routeEnded,r.routeStopping=pin,nil,nil,nil
-      trace.write("ride.waypoint",string.format("%.1f %.1f %.1f",pin.x,pin.y,pin.z))
+      r.destination,r.driveCommand,r.routeEnded,r.routeStopping=pin or old,nil,nil,nil
+      trace.write("ride.waypoint",string.format("%.1f %.1f %.1f",r.destination.x,r.destination.y,r.destination.z))
     end
   end
   if r.destination and together and not r.driveCommand and not r.routeEnded then
     if not driver(s.npc) then M.cancel(s); return false, true end
     local cmd = NewObject("AIVehicleDriveToPointAutonomousCommand")
     cmd.targetPosition, cmd.minimumDistanceToTarget = r.destination, 6
-    cmd.maxSpeed, cmd.driveDownTheRoadIndefinitely = 12, false
+    cmd.maxSpeed, cmd.driveDownTheRoadIndefinitely = speedLimit, false
+    if speedLimit>12 then cmd.minSpeed=10 end
     if not vehicle:GetAIComponent():SendCommand(cmd) then
       trace.write("ride.routeRejected", tostring(r.id.hash))
       r.routeEnded=true
       return true
     end
-    r.driveCommand = cmd
-    trace.write("ride.route", tostring(r.id.hash))
+    r.driveCommand, r.speedLimit = cmd, speedLimit
+    trace.write("ride.route", tostring(r.id.hash).." maxSpeed="..speedLimit)
   elseif r.driveCommand and not r.routeEnded then
     local state = vehicle:GetAIComponent():GetCommandState(r.driveCommand)
     if state == AICommandState.Success or state == AICommandState.Failure or state == AICommandState.Interrupted or state == AICommandState.Cancelled then

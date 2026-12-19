@@ -676,6 +676,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     lua.execute('handlers.SendJumpToAnimEnt(nil,actor,{value="test_boxing_idle"})')
     command("Пойдём", "follow")
     context = db.execute("SELECT npc_gender,npc_activity FROM turns ORDER BY id DESC LIMIT 1").fetchone()
+    assert "Уровень полицейского розыска собеседника неизвестен" in context[1]
     assert "test_boxing_idle" in context[1]
     assert all(fact in context[1] for fact in ("Пригнулся","Испуган","Куртка","Пистолет","Рядом: Misty"))
     base = ("livetts", "denis", "casual", 1.0)
@@ -723,7 +724,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         GetCodexCategories=function(_,ctx) assert(ctx.stateFilter.active);return {category} end,
         GetChildren=function(_,e,f) assert(f.active);return ({[category]={group},[group]={entry},[entry]={desc}})[e] end} end
       local player=Game.GetPlayer()
-      player.GetPreventionSystem=function() return {GetCurrentDistrict=function() return {GetDistrictID=function() return 77 end} end} end
+      player.GetPreventionSystem=function() return {GetHeatStage=function() return 'EPreventionHeatStage : Heat_3 (3)' end,GetCurrentDistrict=function() return {GetDistrictID=function() return 77 end} end} end
       TweakDBInterface.GetDistrictRecord=function(id) assert(id==77);return {EnumName=function() return "Northside" end,
         GetGangsCount=function() return 1 end,GetGangsItem=function() return {EnumName=function() return "Maelstrom" end} end} end
       restoreGang=function() Game.GetJournalManager=oldJournal;GetLocalizedText=oldText;JournalRequestContext=oldContext
@@ -737,9 +738,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         cloud.reply("npc:7:Торговец","Кто вы?",[],activity=activity)
         system = llm.call_args.args[0][0]["content"]
         assert "Обвинения в полицейском досье собеседника: Угон; Вымогательство" in system
+        assert "Полицейский розыск собеседника: 3/5" in system
         assert system.count("Угон") == 1 and "250 евродолларов" in system
         assert all(x in system for x in ("Говори отрывисто и жёстко","Northside","Группировки на карте района: Maelstrom",
                                          "Из игровой базы о группировке: Описание из журнала.","Манера общения:","Испуган"))
+    for heat in (0,5):
+        lua.execute("Game.GetPlayer().GetPreventionSystem=function() return {GetHeatStage=function() return " + str(heat) + " end} end")
+        command("Сколько звёзд?", "none", expect_action=False)
+        activity = db.execute("SELECT npc_activity FROM turns ORDER BY id DESC LIMIT 1").fetchone()[0]
+        assert f"Полицейский розыск собеседника: {heat}/5" in activity
     lua.execute("restoreGang()")
     lua.execute("""
       savedHighState = actor.GetHighLevelStateFromBlackboard
@@ -1516,6 +1523,13 @@ boarding.execute("""
   assert(ride.update(s,player,1) and #sent==2)
   x=45
   assert(ride.update(s,player,1) and sent[3].targetPosition.x==45)
+  player.IsInCombat=function() return true end
+  assert(ride.update(s,player,1) and sent[4].maxSpeed==26 and sent[4].targetPosition.x==45)
+  assert(ride.update(s,player,1) and #sent==4)
+  x=65
+  assert(ride.update(s,player,1) and sent[5].targetPosition.x==65 and sent[5].maxSpeed==26)
+  player.IsInCombat=function() return false end
+  assert(ride.update(s,player,1) and sent[6].maxSpeed==12 and sent[6].targetPosition.x==65)
   player.GetMountedVehicle=function() end
   assert(ride.update(s,player,1) and s.ride.exitCommand)
   mount=nil
