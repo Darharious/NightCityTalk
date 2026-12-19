@@ -38,6 +38,13 @@ local item={entity=source,id="npc:7:Тест",name="Тест"}
 assert(proxy.enabled); proxy.enabled=false
 assert(not proxy.recruit(item,comp)); assert(creates==0)
 proxy.enabled=true
+local originalGame=Game
+Game=setmetatable({}, {__index=function(_, member)
+  if member=="GetDynamicEntitySystem" then error("not a GameInstance member") end
+  return originalGame[member]
+end})
+assert(not proxy.readySystem() and not proxy.recruit(item,comp) and creates==0)
+Game=originalGame
 source.IsCrowd=function() return false end
 source.GetRecord=function() return {IsCrowd=function() return true end} end
 assert(proxy.recruit(item,comp)); assert(creates==1 and not active)

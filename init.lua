@@ -1500,12 +1500,14 @@ end)
 registerForEvent("onDraw", function()
   if overlayOpen then
     ImGui.Begin("Настройки NightCityTalk")
-    if read(function() return Game.GetDynamicEntitySystem():IsReady() end) then
+    if proxy.readySystem() then
       local enabled=ImGui.Checkbox("Эксперимент: создать спутника при согласии",proxy.enabled)
       if enabled~=proxy.enabled then
         db:exec("INSERT OR REPLACE INTO crowd_settings VALUES(1," .. (enabled and 1 or 0) .. ")")
         proxy.enabled=enabled
       end
+    else
+      ImGui.TextWrapped("Копия прохожего недоступна: проверьте Codeware и RED4ext. Используется обычное сопровождение.")
     end
     if companion.target() then
       for _, seat in ipairs({{"Спереди справа","seat_front_right"},{"Сзади слева","seat_back_left"},{"Сзади справа","seat_back_right"}}) do

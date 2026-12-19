@@ -3,6 +3,15 @@ local trace=require("trace")
 local M={enabled=true}
 local candidate
 
+-- CET can throw on lookup of a missing Game member, even before a call.
+function M.readySystem()
+  local ok, sys=pcall(function()
+    local system=Game.GetDynamicEntitySystem()
+    if system and system:IsReady() then return system end
+  end)
+  if ok then return sys end
+end
+
 function M.reset()
   candidate=nil
 end
@@ -27,8 +36,8 @@ function M.recruit(item,companion,turn)
   if not crowd or npc:IsVendor() or npc.m_markAsQuest then
     trace.write("follow.proxySkipped","not eligible crowd actor"); return
   end
-  local sys=Game.GetDynamicEntitySystem and Game.GetDynamicEntitySystem()
-  if not sys or not sys:IsReady() then trace.write("follow.proxySkipped","Codeware unavailable"); return end
+  local sys=M.readySystem()
+  if not sys then trace.write("follow.proxySkipped","Codeware unavailable"); return end
   local player=Game.GetPlayer()
   if not npc:IsAttached() or not npc:IsActive() or npc:IsDead() or player:IsInCombat()
       or player:GetMountedVehicle() or require("interactions").questReason(npc) then trace.write("follow.proxySkipped","actor or player busy"); return end
@@ -58,8 +67,8 @@ end
 
 local function remove(c)
   if c.proxy then
-    local sys=Game.GetDynamicEntitySystem()
-    if not sys or not sys:IsReady() then return false end
+    local sys=M.readySystem()
+    if not sys then return false end
     if sys:IsManaged(c.proxy) and not sys:DeleteEntity(c.proxy) then return false end
     trace.write("follow.proxyRemoved",tostring(c.proxy.hash))
   end
@@ -82,8 +91,8 @@ function M.tick(dt,companion)
     return
   end
   if c.bound then return end
-  local sys=Game.GetDynamicEntitySystem()
-  if not sys or not sys:IsReady() then return end
+  local sys=M.readySystem()
+  if not sys then return end
   local npc=sys:GetEntity(c.proxy)
   if npc and npc:IsAttached() and npc:IsActive() then
     companion.act("follow",c.proxy,c.turn,true)
