@@ -9,6 +9,8 @@ local selected, pending, visible = nil, nil, false
 local actionId, actionReply, actionCheck
 local draft, answer, status, campaign = "", "", "", "V-1"
 local elapsed = 0
+local world = {poll=0}
+local eventTurn
 local voiceHeld, playback = false, nil
 local stopRequested
 local function stopMicrophone()
@@ -136,6 +138,7 @@ local function cancelTurn(message)
   end
   if playback then pcall(jaw, playback.entity, 0) end
   speechGate.release()
+  eventTurn=nil
   pending, selected, voiceHeld, playback, voiceTurn = nil, nil, false, nil, nil
   stopRequested = nil
   clearCaption()
@@ -468,6 +471,11 @@ local function restoreCompanion(dt)
     trace.write("companion.restored", row.actor .. " wanted=" .. row.mode .. " actual=" .. companion.mode(npc))
   end
 end
+local function wantedLevel(player)
+  local heat=read(function() return player:GetPreventionSystem():GetHeatStage() end)
+  local n=tonumber(tostring(heat):match("Heat_([0-5])%f[^%d]")) or tonumber(heat)
+  if n and n>=0 and n<=5 and n==math.floor(n) then return n end
+end
 local TALK_RADIUS = 30
 local function snapshot(item, aim, aimedDrop)
   local npc, facts = item.entity, {}
@@ -575,9 +583,8 @@ local function snapshot(item, aim, aimedDrop)
   if read(function() return StatusEffectSystem.ObjectHasStatusEffectOfType(npc, gamedataStatusEffectType.Wounded) end) then
     facts[#facts+1] = "Ранен"
   end
-  local heat = read(function() return Game.GetPlayer():GetPreventionSystem():GetHeatStage() end)
-  local stars = tonumber(tostring(heat):match("Heat_([0-5])%f[^%d]")) or tonumber(heat)
-  if stars and stars >= 0 and stars <= 5 and stars == math.floor(stars) then
+  local stars = wantedLevel(Game.GetPlayer())
+  if stars then
     facts[#facts+1] = "Полицейский розыск собеседника: " .. stars .. "/5" .. (stars==0 and " (розыска нет)" or "")
   else
     facts[#facts+1] = "Уровень полицейского розыска собеседника неизвестен"
@@ -1077,6 +1084,7 @@ registerHotkey("nightcitytalk_board", "NightCityTalk: сесть в машину
 registerHotkey("nightcitytalk_test_money", "NightCityTalk: добавить NPC 5 €$", giveTestMoney)
 registerHotkey("nightcitytalk_select", "NightCityTalk: выбрать собеседника", function()
   stopProbe()
+  if eventTurn then cancelTurn("") end
   local ok = pcall(startAddress)
   if not ok then status = "Не удалось определить NPC под прицелом." end
   if ok and selected and not pending and not acquireInteractions() then selected = nil end
@@ -1102,6 +1110,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
     voiceHeld = false
     return
   end
+  if eventTurn then cancelTurn("") end
   if voiceHeld or pending then return end
   stopProbe()
   if not pcall(startAddress) or not selected or not campaign:match("%S") then return end
@@ -1142,7 +1151,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.81 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.82 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1187,6 +1196,8 @@ registerForEvent("onInit", function()
     if not ok then trace.write("observer.error", class .. " " .. tostring(err)) end
   end
   Observe("PlayerPuppet", "OnDetach", function()
+    world={poll=0}
+    if eventTurn then cancelTurn("") end
     restoredIdentity=nil
     proxy.reset()
     requestedClips = {}
@@ -1277,6 +1288,65 @@ registerForEvent("onOverlayClose", function()
   overlayOpen = false
   if locked and not pending then cancelTurn("") end
 end)
+-- Keep the last announced state while speech is busy. Multiple changes collapse
+-- to the current situation, and a load or a new companion starts a fresh baseline.
+local function observeWorld(dt)
+  world.poll=world.poll+dt
+  if world.poll<0.25 then return end
+  world.poll=0
+  local npc,player=companion.target(),Game.GetPlayer()
+  local id=npc and key(npc:GetEntityID())
+  if not npc or not player or not npc:IsAttached() or not npc:IsActive() then id=nil end
+  local heat=id and wantedLevel(player)
+  local combat
+  if id then combat=read(function() return player:IsInCombat() end) end
+  if id~=world.id then
+    if eventTurn then cancelTurn("") end
+    world={id=id,poll=0,heat=heat,combat=combat}
+    return
+  end
+  if not id then return end
+  local changes={}
+  if heat~=nil and world.heat~=nil and heat~=world.heat then
+    changes[#changes+1]="Уровень розыска собеседника изменился с "..world.heat.." до "..heat.." из 5."
+  else world.heat=heat end
+  if combat~=nil and world.combat~=nil and combat~=world.combat then
+    changes[#changes+1]=combat and "Собеседник вступил в бой." or "Собеседник вышел из боя."
+  else world.combat=combat end
+  local change=table.concat(changes," ")
+  if change=="" then world.change=nil; return end
+  if change~=world.change then
+    world.change,world.since=change,clipClock
+    trace.write("world.changed",id.." "..change)
+    if eventTurn then
+      for row in db:nrows("SELECT status FROM turns WHERE id="..eventTurn) do
+        if row.status=="world_event" or row.status=="working" then cancelTurn("") end
+        break
+      end
+    end
+    return
+  end
+  if clipClock-world.since>15 then
+    world.heat,world.combat,world.change=heat,combat,nil
+    trace.write("world.expired",id)
+    return
+  end
+  if clipClock-world.since<1 or clipClock<(world.nextSpeech or 0) or pending or voiceHeld or playback or locked
+      or visible or overlayOpen or not hud or nativeDialogue(npc) then return end
+  local a,b=npc:GetWorldPosition(),player:GetWorldPosition()
+  if (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2>TALK_RADIUS^2 then return end
+  local item=describe(npc)
+  local reason,down=condition(npc)
+  if reason or down or conversationReason(item) then return end
+  local gender,activity=snapshot(item)
+  if db:exec("INSERT INTO turns(campaign,npc,prompt,status,detail,npc_gender,npc_activity,trace_run) VALUES("..
+      quote(campaign)..","..quote(item.id)..",'','world_event',"..quote(change)..","..gender..","..activity..","..quote(traceRun)..")")~=0 then return end
+  selected,pending,answer,lockAge=item,db:last_insert_rowid(),"",0
+  eventTurn=pending
+  speechGate.hold(npc)
+  world.heat,world.combat,world.change,world.nextSpeech=heat,combat,nil,clipClock+5
+  trace.write("world.submitted",pending.." "..id.." "..change)
+end
 registerForEvent("onUpdate", function(dt)
   clipClock = clipClock + dt
   trace.tick(dt)
@@ -1336,6 +1406,8 @@ registerForEvent("onUpdate", function(dt)
     captionTTL = captionTTL - dt
     if captionTTL <= 0 then clearCaption() end
   end
+  local ok,err=pcall(observeWorld,dt)
+  if not ok and world.error~=tostring(err) then world.error=tostring(err); trace.write("world.error",world.error) end
   if not pending then return end
   elapsed = elapsed + dt
   if elapsed < 0.08 then return end
@@ -1508,6 +1580,7 @@ registerForEvent("onUpdate", function(dt)
         end
       end
       if row.status=="done" then speechGate.finish() else speechGate.release() end
+      eventTurn=nil
       status, pending, stopRequested, voiceHeld = row.detail, nil, nil, false
       releaseInteractions()
     elseif row.status == "speaking" then

@@ -679,6 +679,50 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     assert "Уровень полицейского розыска собеседника неизвестен" in context[1]
     assert "test_boxing_idle" in context[1]
     assert all(fact in context[1] for fact in ("Пригнулся","Испуган","Куртка","Пистолет","Рядом: Misty"))
+    # Exercise the actual CET update, SQLite worker and subtitle path.
+    lua.execute("""
+      local comp=require("companion")
+      oldWorldTarget,oldWorldUpdate=comp.target,comp.update
+      comp.target=function() return actor end
+      comp.update=function() end
+      local player=Game.GetPlayer()
+      oldHeat,oldCombat=player.GetPreventionSystem,player.IsInCombat
+      stars,worldCombat=0,false
+      player.GetPreventionSystem=function() return {GetHeatStage=function() return stars end} end
+      player.IsInCombat=function() return worldCombat end
+    """)
+    def advance_world(seconds):
+        for _ in range(seconds*4):
+            g.events.onUpdate(0.25)
+    def world_count():
+        return db.execute("SELECT COUNT(*) FROM turns WHERE status='world_event'").fetchone()[0]
+    advance_world(2)
+    assert world_count()==0
+    g.stars,g.worldCombat=2,True
+    advance_world(2)
+    event = db.execute("SELECT * FROM turns WHERE status='world_event'").fetchone()
+    assert event and event["prompt"]=="" and "с 0 до 2" in event["detail"] and "вступил в бой" in event["detail"]
+    with (patch.object(cloud,"complete",return_value={"reply":"Похоже, нас ищут!","action":"fight"}) as llm,
+          patch.object(cloud,"speak",return_value=(b"", 16000)),
+          patch.object(service,"play_voice",return_value=True)):
+        assert service.process_one(db,cloud)
+        assert llm.call_count==1 and event["detail"] in llm.call_args.args[0][-1]["content"]
+    g.events.onUpdate(0.25)
+    assert g.caption=="Похоже, нас ищут!"
+    advance_world(6)
+    assert world_count()==0
+    g.stars,g.worldCombat=0,False
+    advance_world(2)
+    event=db.execute("SELECT * FROM turns WHERE status='world_event'").fetchone()
+    assert event and "с 2 до 0" in event["detail"] and "вышел из боя" in event["detail"]
+    assert service.process_one(db,demo)
+    g.events.onUpdate(0.25)
+    lua.execute("""
+      local player=Game.GetPlayer()
+      player.GetPreventionSystem,player.IsInCombat=oldHeat,oldCombat
+      local comp=require("companion")
+      comp.target,comp.update=oldWorldTarget,oldWorldUpdate
+    """)
     base = ("livetts", "denis", "casual", 1.0)
     assert service.delivery_profile(base, context[1]) == ("испуг", ("livetts", "denis", "casual", 1.2))
     assert service.delivery_profile(base, "Подача реплики: боевое напряжение")[1] == ("livetts", "denis", "formal", 1.16)

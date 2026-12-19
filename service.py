@@ -761,7 +761,7 @@ def error_detail(exc):
 
 
 def process_one(db, provider):
-    row = db.execute("SELECT * FROM turns WHERE status IN ('pending','mic_start','mic_early','mic_stop','action_ack') ORDER BY id LIMIT 1").fetchone()
+    row = db.execute("SELECT * FROM turns WHERE status IN ('pending','world_event','mic_start','mic_early','mic_stop','action_ack') ORDER BY id LIMIT 1").fetchone()
     if row is None:
         return False
     ident = row["id"]
@@ -774,10 +774,14 @@ def process_one(db, provider):
         trace("turn.start", npc=row["npc"], status=row["status"])
     gender = row["npc_gender"] if "npc_gender" in row.keys() else ""
     activity = row["npc_activity"] if "npc_activity" in row.keys() else ""
-    if row["status"] == "pending" and not db.execute("UPDATE turns SET status='working' WHERE id=? AND status='pending'", (ident,)).rowcount:
+    if row["status"] in ("pending", "world_event") and not db.execute(
+            "UPDATE turns SET status='working' WHERE id=? AND status=?", (ident, row["status"])).rowcount:
         return True
     prompt = row["prompt"]
     try:
+        if row["status"] == "world_event" and time.time() - row["created"] > 15:
+            db.execute("UPDATE turns SET status='done',detail='' WHERE id=? AND status='working'", (ident,))
+            return True
         if time.time() - row["created"] > 180:
             db.execute("UPDATE turns SET status='error',detail='Запрос устарел. Повторите реплику.' WHERE id=?", (ident,))
             return True
@@ -796,7 +800,7 @@ def process_one(db, provider):
             if not db.execute("UPDATE turns SET prompt=?,status='working' WHERE id=? AND status='recognizing'", (prompt, ident)).rowcount:
                 return True
         history = db.execute("SELECT prompt,answer,memory FROM turns WHERE campaign=? AND npc=? "
-                             "AND status='done' AND answer!='' AND id<? ORDER BY id DESC LIMIT 8",
+                             "AND status='done' AND prompt!='' AND answer!='' AND id<? ORDER BY id DESC LIMIT 8",
                              (row["campaign"], row["npc"], ident)).fetchall()[::-1]
         knows_name = (row["npc"] in CHARACTERS or activity.startswith("Знакомый контакт. ")
                       or introduced(prompt))
@@ -815,7 +819,26 @@ def process_one(db, provider):
                 model = (setting[0] if setting else "") or os.getenv("NIGHTCITYTALK_MODEL_URI") or "aliceai-llm-flash"
                 provider.model = model if model.startswith("gpt://") else f"gpt://{provider.folder}/{model}"
             test_word = re.search(r"\b(куки|пик[аи])\b", prompt, re.I)
-            if test_word:
+            if row["status"] == "world_event":
+                memory = history[-1]["memory"] if history else ""
+                action = "none"
+                event = row["detail"]
+                trace("world.reaction", change=event)
+                if isinstance(provider, Demo):
+                    answer = "Вижу, обстановка изменилась."
+                else:
+                    name, persona, _ = character(row["npc"])
+                    instructions = (f"Ты {name}, спутник в Найт-Сити. {persona} Пол: {gender}. "
+                                    "Сам первым произнеси одну короткую естественную реплику по-русски о только что "
+                                    "случившемся. Учитывай настроение и характер. Никто не задавал вопроса. "
+                                    "Не выдумывай причину розыска, победу или противника. Верни JSON с полем reply.")
+                    result = provider.complete([{"role":"system","content":instructions},
+                                                {"role":"user","content":f"Игровое событие: {event} Наблюдения: {activity}"}], 0.6, 250)
+                    answer = result.get("reply")
+                    if not isinstance(answer,str) or not answer.strip():
+                        raise ValueError("Пустая реакция на игровое событие")
+                    answer = answer.strip()[:450]
+            elif test_word:
                 memory = history[-1]["memory"] if history else ""
                 if "Доступен только разговор:" in activity:
                     answer, action = "Пока занят делом. Можем поговорить здесь.", "none"
