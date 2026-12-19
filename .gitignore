@@ -9,3 +9,5 @@ traces/
 r6/
 *.wav
 *.zip
+
+mic-input.json

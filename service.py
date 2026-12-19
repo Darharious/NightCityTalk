@@ -755,7 +755,7 @@ def error_detail(exc):
         return f"{getattr(exc, 'sqlite_errorname', 'SQLite')}: {exc}"
     if type(exc).__name__ == "PortAudioError":
         return f"PortAudio: {exc}"
-    if isinstance(exc, (DialogueError, SynthesisError)):
+    if isinstance(exc, (DialogueError, SynthesisError, desktop.MicrophoneError)):
         return str(exc)
     if isinstance(exc, urllib.error.HTTPError):
         return f"HTTP {exc.code}"
