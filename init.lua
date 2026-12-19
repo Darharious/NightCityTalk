@@ -662,7 +662,7 @@ local function snapshot(item, aim, aimedDrop)
         local observed = silent or down or (state == "Combat" and "в боевом режиме")
         if observed then title = title .. " — " .. observed end
         local affiliation = read(function() return obj:GetAffiliation() end)
-        if affiliation and gangStyles[affiliation:gsub("Android$","")] then
+        if type(affiliation) == "string" and affiliation ~= "" and affiliation ~= "None" and affiliation ~= "Unknown" then
           title = title .. " (" .. affiliation .. ")"
           local attitude = enum(read(function() return GameObject.GetAttitudeTowards(npc,obj) end))
           if (silent or down) and attitude == "AIA_Friendly" then fallenAllies = fallenAllies + 1 end
@@ -783,6 +783,7 @@ local function snapshot(item, aim, aimedDrop)
   if aim and aim.hash ~= item.entityID.hash and not down and (mode == "follow" or mode == "wait") then
     local target = read(function() return Game.FindEntityByID(aim) end)
     if target and read(function() return target:IsNPC() and target:IsActive() end) and interactions.canDefend(npc) then
+      trace.write("turn.aimTarget", item.name .. " -> " .. describe(target).name .. " id=" .. tostring(aim.hash))
       item.attackId = aim
       facts[#facts+1] = "доступно attack_target: цель под прицелом — " .. describe(target).name
     end
@@ -946,7 +947,7 @@ local function address(phrase, aim, voice)
   local here, text = player:GetWorldPosition(), words(phrase)
   text = text:gsub(" куки ", " "):gsub(" пика ", " ")
   local matches, longest, nearby, candidates = {}, 0, {}, {}
-  local opening = voice and text:match("^ (%S+)")
+  local opening = text:match("^ (%S+)")
   local function consider(npc)
     if not npc or not npc:IsNPC() then return end
     if proxy.sourceOfActiveCopy(npc:GetEntityID()) then return end
@@ -961,8 +962,15 @@ local function address(phrase, aim, voice)
     for _, name in ipairs(names) do
       local alias = words(name)
       local score
-      if text:find(alias,1,true) then score = name:find("%s") and 3 or 2
-      elseif opening and not name:find("%s") and closeName(opening, alias:sub(2,-2)) then score = 1 end
+      if text:sub(1, #alias) == alias then score = name:find("%s") and 6 or 5
+      elseif voice and opening and not name:find("%s") then
+        local first = alias:sub(2,-2)
+        local finalLetter = first:match("([\194-\244][\128-\191]*)$")
+        if closeName(opening, first) or (finalLetter and #first >= 10 and opening == first .. finalLetter .. "а") then
+          score = 4
+        end
+      end
+      if not score and text:find(alias,1,true) then score = name:find("%s") and 3 or 2 end
       if score then
         if score > longest then matches, longest = {}, score end
         if score == longest then matches[tostring(npc:GetEntityID().hash)] = item end
@@ -1011,7 +1019,7 @@ local function address(phrase, aim, voice)
     return nil, "Не удалось определить собеседника. " .. hint .. " Наведись на NPC перед записью или назови его по имени."
   end
   if next(matches, first) then return nil, "Подходят несколько персонажей. Уточните полное имя." end
-  return accept(item, longest == 1 and "name_close" or "name")
+  return accept(item, longest == 4 and "name_close" or "name")
 end
 local function giveTestMoney()
   if pending then return end
@@ -1098,7 +1106,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.76 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.77 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)

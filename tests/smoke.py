@@ -353,6 +353,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             g.events.onUpdate(0.1)
             return tuple(row)
         lutalo = ("npc:91:Лутало Зване", "pending")
+        assert route("Лутало, видишь Мисти?", "Misty") == lutalo
+        assert route("Луталло, видишь Мисти?", "Misty") == lutalo
         for typo in ("Лутала", "Утало", "Лутао", "Луталов"):
             assert route(typo + ", привет", "Misty") == lutalo
         assert route("Ты идёшь?", "Misty") == lutalo
@@ -1071,6 +1073,19 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             assert "модель не ответила вовремя" in str(exc)
         else:
             raise AssertionError("Expected LLM timeout")
+    with patch.object(cloud, "complete", side_effect=[{"action":"pickup","quote":"видишь рядом тут рассаку"},
+                     {"reply":"Рядом Лука Лобанов из Арасаки.", "decision":"pickup","item":1}]):
+        assert cloud.reply("npc:7:Абдул", "видишь рядом тут рассаку", [], "follow",
+                           activity=karen_loot + ", Рядом: Лука Лобанов (Arasaka) (4 м)")[2] == "none"
+    with patch.object(cloud, "complete", side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},
+                     {"decision":"none","reply":"Покажи мне его — тогда и атакуем."}, {"decision":"none"}]):
+        line, _, action = cloud.reply("npc:7:Абдул","Абдул, атакуй его",[], "follow",
+                                      activity="доступно attack_target: цель под прицелом — Лука Лобанов")
+        assert "Лука Лобанов" in line and "Покажи" not in line and action == "none"
+    with patch.object(cloud, "complete", side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},
+                     {"decision":"none","reply":"Покажи мне его."}, {"decision":"attack_target"}]):
+        assert cloud.reply("npc:7:Абдул", "Абдул, атакуй его", [], "follow",
+                           activity="доступно attack_target: цель под прицелом — Лука Лобанов")[2] == "attack_target"
     for decision,available,expected in [("none",True,"none"),("attack_target",True,"attack_target"),("attack_target",False,"none")]:
         phrase="Вик, атакуй его"
         with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},

@@ -109,6 +109,12 @@ def delivery_profile(profile, activity, trace=quiet):
     return mood, (model, voice, role, speed)
 
 
+def observation_question(prompt):
+    asks_about_view = re.search(r"\b(?:видишь|видите|кого видно|кто (?:тут|там|рядом|вокруг)|что (?:тут|там) лежит)\b", prompt, re.I)
+    requests_item = re.search(r"\b(?:возьм\w*|бери|берите|подбер\w*|подним\w*|забер\w*)\b", prompt, re.I)
+    return bool(asks_about_view and not requests_item)
+
+
 def post(url, data, key, content_type):
     request = urllib.request.Request(url, data=data, headers={
         "Authorization": "Api-Key " + key, "Content-Type": content_type})
@@ -238,6 +244,8 @@ class Alice:
         action, quote = result.get("action"), result.get("quote")
         # These mistakes can trigger the opposite in-game action. Require evidence in the player's words.
         text = prompt.casefold()
+        if action == "pickup" and observation_question(prompt):
+            return "none"
         if action == "drive" and "пассажир" in text:
             action = "passenger"
         if action in ("pay", "wallet", "payment_status") and re.search(r"\b(?:я\s+(?:тебе\s+|вам\s+)?(?:заплачу|дам|переведу)|(?:тебе|вам)\s+заплачу)\b", text):
@@ -369,7 +377,7 @@ class Alice:
                    "В memory сохраняй факты, не утверждай, что запрошенное действие выполнено.")
         available = {int(n) for n in re.findall(r"подбор #(\d+):", activity)}
         pickup_context = bool(available and mode in ("wait", "follow", "follow_pending")
-                              and action in ("none", "give_item", "pickup")
+                              and action in ("none", "give_item", "pickup") and not observation_question(prompt)
                               and not defeated and "Доступен только разговор:" not in activity)
         if action == "none" and not pickup_context:
             system += (" В этот ход вы только разговариваете. Не обещай выполнять игровые действия. "
@@ -396,6 +404,9 @@ class Alice:
                    f"Наблюдение игры на момент обращения: {observation or 'нет сведений о занятии'}. "
                    "Текущая реакция и поза важнее прошлых реплик. При панике, бегстве или сдаче отвечай коротко, как человек в этом состоянии, и откажись идти. При страхе учитывай угрозу; поза сама по себе не доказывает её причину. Одежду описывай по известным предметам; по идентификатору внешности не угадывай одежду. Упоминай только известное окружение, когда это уместно. Оружие в руках не означает, что собеседник целится в тебя. Запомненные события подтверждены движком и относятся к тебе и собеседнику: учитывай их даже после боя. Само состояние Combat не сообщает противника, победителя или зачинщика. Не придумывай исход. Обсуждай свой баланс только в ответ на прямой вопрос о твоих деньгах. Учитывай занятие при ответе и решении пойти с собеседником. Не произноси технические метки. "
                    "На вопрос о занятии отвечай от первого лица по текущему действию, меткам и реакции именно в этом наблюдении. Не достраивай цель движения из названия района, одежду не принимай за занятие. Если точное действие неизвестно, опиши известную часть, не отрицай наблюдение собеседника и не заявляй, что стоишь без дела. Отсутствие сведений о людях не означает, что ты один. Близость сама по себе не подтверждает совместное занятие. Не сохраняй текущую позу как постоянный факт.")
+        system += (" На вопрос об окружении называй людей и организации из текущих записей «Рядом». "
+                   "Если линия видимости неизвестна, можно сказать, кто находится поблизости. "
+                   "Свежие данные о местонахождении и выбранной цели важнее прежних реплик и памяти.")
         if "Манера общения:" in activity:
             system += (" Передай манеру банды в выборе слов, длине фраз и том, чего хочешь от разговора. "
                        "Отвечай от себя. На нейтральное приветствие можно ответить резко без угрозы. "
@@ -430,6 +441,10 @@ class Alice:
                        "Для «это» предпочти предмет под прицелом. Если неясно, уточни. При согласии укажи decision=pickup "
                        "и item (целый номер из списка). Иначе decision=none. Не говори, что уже взял предмет.")
         if action == "attack_target":
+            selected = re.search(r"доступно attack_target: цель под прицелом — ([^,]+)", activity)
+            if selected:
+                system += (f" Игрок уже указал цель: {selected[1]}. Не проси показать её ещё раз. "
+                           "Согласись или откажись по характеру и обстановке.")
             system += (" Ты решаешь, вступаться ли за собеседника и начинать ли бой с указанным NPC. "
                        "Учти характер, отношения и мотив просьбы. Согласие требует decision=attack_target и доступной цели. "
                        "При сомнениях или отказе верни decision=none; если цель не определена, попроси указать её.")
@@ -468,6 +483,22 @@ class Alice:
         if not isinstance(reply, str) or not reply.strip():
             raise DialogueError("Алиса не вернула текст реплики.")
         reply = reply.strip()
+        if action == "attack_target" and selected and result.get("decision") != "attack_target" and re.search(
+                r"покажи(?:те)?|укажи(?:те)?|не (?:вижу|понял[аи]?|понимаю)[^.!?]{0,40}(?:кого|цель)|ты про кого", reply, re.I):
+            verdict = self.complete([
+                {"role":"system","content":
+                 f"Ты {name}. {persona} Игрок указывает на конкретного персонажа. Реши заново, согласен ли "
+                 "ты атаковать эту цель сейчас. Учитывай мотив просьбы и отношения. Верни JSON с полем "
+                 "decision (attack_target или none). Просьба показать цель уже выполнена."},
+                {"role":"user","content":json.dumps({"просьба":prompt, "указанная цель":selected[1],
+                                                      "обстановка":observation if knows_name else anonymous(observation)},
+                                                     ensure_ascii=False)}
+            ], 0, 128)
+            consent = verdict.get("decision") == "attack_target"
+            self.trace("attack.targetKnown", target=selected[1], consent=consent)
+            if consent:
+                return "", previous_memory, "attack_target"
+            return f"Цель ясна: {selected[1]}. Я пас.", previous_memory, "none"
         if action == "follow" and type(result.get("consent")) is not bool:
             verdict = self.complete([
                 {"role":"system","content":
