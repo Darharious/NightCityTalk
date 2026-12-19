@@ -12,21 +12,39 @@ function M.identity(npc)
   if c and c.proxy and npc:GetEntityID().hash==c.proxy.hash then return c end
 end
 
-function M.arm(item)
-  if not M.enabled or candidate then return end
+-- Start the request on the consent turn, before assigning any AI role to the source.
+function M.recruit(item,companion,turn)
+  if not M.enabled or companion.target() then return end
+  if candidate then return "Подожди, смена спутника ещё не завершена." end
   local npc=item.entity
   if not item.id:match("^npc:") or not npc:IsCrowd() or npc:IsVendor() or npc.m_markAsQuest then return end
+  local player=Game.GetPlayer()
+  if not npc:IsAttached() or not npc:IsActive() or npc:IsDead() or player:IsInCombat()
+      or player:GetMountedVehicle() or require("interactions").questReason(npc) then return end
+  local scene=Game.GetSceneSystem():GetScriptInterface()
+  if scene:IsEntityInScene(player:GetEntityID()) or scene:IsEntityInDialogue(npc:GetEntityID()) then return end
   local sys=Game.GetDynamicEntitySystem()
   if not sys or not sys:IsReady() then return end
-  candidate={source=npc:GetEntityID(), record=npc:GetRecordID(), appearance=npc:GetCurrentAppearanceName(),
-    name=item.name, profile=item.id, age=0}
-  trace.write("follow.proxyArmed",tostring(candidate.source.hash))
+  local c={source=npc:GetEntityID(), record=npc:GetRecordID(), appearance=npc:GetCurrentAppearanceName(),
+    name=item.name, profile=item.id, age=0, turn=turn}
+  local spec=NewObject("DynamicEntitySpec")
+  local p=player:GetWorldPosition()
+  local f=player:GetWorldForward()
+  spec.recordID,spec.appearanceName=c.record,c.appearance
+  spec.position=Vector4.new(p.x-1.6*f.x,p.y-1.6*f.y,p.z,1)
+  spec.orientation=player:GetWorldOrientation()
+  spec.alwaysSpawned,spec.spawnInView,spec.active=true,true,true
+  spec.persistSpawn,spec.persistState=false,false
+  local id=sys:CreateEntity(spec)
+  if not id or not EntityID.IsDefined(id) then return "Движок отклонил создание спутника." end
+  c.proxy=id
+  candidate=c
+  trace.write("follow.proxyRequested",tostring(c.source.hash).." -> "..tostring(id.hash).." on consent")
+  return "Подожди секунду, я подойду."
 end
 
-function M.detached(id,eligible)
-  if candidate and candidate.source.hash==id.hash and not candidate.proxy then
-    if eligible and candidate.healthy then candidate.missing=true else M.reset() end
-  end
+function M.sourceOfActiveCopy(id)
+  return candidate and candidate.bound and candidate.source.hash==id.hash
 end
 
 local function remove(c)
@@ -40,60 +58,34 @@ local function remove(c)
   return true
 end
 
-function M.tick(dt,companion,turnBusy)
+function M.tick(dt,companion)
   local c=candidate
   if not c then return end
   c.age=c.age+dt
-  if c.age<0.5 then return end
-  local step=c.age
-  c.age=0
+  c.poll=(c.poll or 0)+dt
+  if c.poll<0.25 then return end
+  c.poll=0
   local target=companion.target()
-  if not c.missing then
-    if not target or target:GetEntityID().hash~=c.source.hash or not M.enabled then M.reset(); return end
-    c.healthy=target:IsActive() and not target:IsDead() and not target.m_markAsQuest
-      and not Game.GetPlayer():IsInCombat() and companion.canReplaceOnDetach()
-    return
-  end
-  local original=Game.FindEntityByID(c.source)
-  local returned=original and original:IsAttached()
-  local ours=target and c.proxy and target:GetEntityID().hash==c.proxy.hash
-  if returned or not M.enabled or c.retire or (target and not ours) or (c.bound and not ours) then
-    if turnBusy then return end
+  local ours=target and target:GetEntityID().hash==c.proxy.hash
+  if c.retire or not M.enabled or (target and not ours) or (c.bound and not ours) then
     if ours then companion.release() end
-    -- Request ordinary snapshot restoration only when the original has returned.
-    if remove(c) then return returned and not companion.target() end
+    remove(c)
     return
   end
-  if c.bound or turnBusy then return end
-  local player=Game.GetPlayer()
-  if not player or player:IsInCombat() or player:GetMountedVehicle() then return end
-  if Game.GetSceneSystem():GetScriptInterface():IsEntityInScene(player:GetEntityID()) then return end
-  c.delay=(c.delay or 0)+step
-  if c.delay<2 then return end
+  if c.bound then return end
   local sys=Game.GetDynamicEntitySystem()
   if not sys or not sys:IsReady() then return end
-  if not c.proxy then
-    local spec=NewObject("DynamicEntitySpec")
-    local p=player:GetWorldPosition()
-    local f=player:GetWorldForward()
-    spec.recordID,spec.appearanceName=c.record,c.appearance
-    spec.position=Vector4.new(p.x-1.6*f.x,p.y-1.6*f.y,p.z,1)
-    spec.orientation=player:GetWorldOrientation()
-    spec.alwaysSpawned,spec.spawnInView,spec.active=true,true,true
-    spec.persistSpawn,spec.persistState=false,false
-    local id=sys:CreateEntity(spec)
-    if not id or not EntityID.IsDefined(id) then M.reset(); return end
-    c.proxy,c.delay=id,0
-    trace.write("follow.proxyRequested",tostring(c.source.hash).." -> "..tostring(id.hash))
-    return
-  end
   local npc=sys:GetEntity(c.proxy)
   if npc and npc:IsAttached() and npc:IsActive() then
-    companion.act("follow",c.proxy,nil,true)
-    c.bound=companion.target() and companion.target():GetEntityID().hash==c.proxy.hash
-    trace.write("follow.proxyBound",tostring(c.bound or false))
-    c.retire=not c.bound
-  elseif c.delay>12 then c.retire=true end
+    companion.act("follow",c.proxy,c.turn,true)
+    c.bound=companion.intent(npc)=="follow"
+    trace.write("follow.proxyBound",tostring(c.bound))
+    if c.bound then return npc end
+    c.retire=true
+  elseif c.age>12 then
+    trace.write("follow.proxyTimeout",tostring(c.proxy.hash))
+    c.retire=true
+  end
 end
 
 function M.shutdown()

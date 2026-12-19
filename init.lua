@@ -438,6 +438,7 @@ local function restoreCompanion(dt)
         and clipClock - stableActor.since < 8 then return end
     lastRestore = {snapshot=snapshot, at=clipClock}
     restoreAge = nil
+    if row.mode=="follow" and proxy.enabled and proxy.recruit(describe(npc),companion) then return end
     companion.act(row.mode, id, nil, true)
     trace.write("companion.restored", row.actor .. " wanted=" .. row.mode .. " actual=" .. companion.mode(npc))
   end
@@ -914,6 +915,7 @@ local function address(phrase, aim, voice)
   local opening = voice and text:match("^ (%S+)")
   local function consider(npc)
     if not npc or not npc:IsNPC() then return end
+    if proxy.sourceOfActiveCopy(npc:GetEntityID()) then return end
     local pos = npc:GetWorldPosition()
     if (pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2 > 225 then return end
     local hash = key(npc:GetEntityID())
@@ -1059,7 +1061,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.72 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.73 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1118,7 +1120,6 @@ registerForEvent("onInit", function()
     local ok, err = pcall(Observe, "NPCPuppet", event, function(npc)
       local id = npc:GetEntityID()
       if event == "OnDetach" then attachedIds[tostring(id.hash)] = nil else attachedIds[tostring(id.hash)] = id end
-      if event=="OnDetach" then proxy.detached(id,companion.mode(npc)=="follow" and companion.canReplaceOnDetach()) end
       companion.engineEvent(npc, event)
       if event == "OnDetach" then
         if stableActor and stableActor.hash == tostring(id.hash) then stableActor = nil end
@@ -1198,14 +1199,18 @@ registerForEvent("onUpdate", function(dt)
   stopMicrophone()
   local notice, failedActor, detached = companion.update(dt)
   if detached and not companion.target() then restoreAge, stableActor = 0, nil end
-  local proxyOk, resumed=pcall(proxy.tick,dt,companion,pending or playback)
-  if not proxyOk then
-    if proxy.enabled then trace.write("follow.proxyError",tostring(resumed)) end
-    proxy.enabled=false
-  elseif resumed then restoreAge,stableActor=0,nil end
   if failedActor then
     local ok, err = pcall(saveCompanion, "home", failedActor, "follow")
     if not ok then trace.write("companion.saveError", tostring(err)) end
+  end
+  local proxyOk, recruited=pcall(proxy.tick,dt,companion)
+  if not proxyOk then
+    if proxy.enabled then trace.write("follow.proxyError",tostring(recruited)) end
+    proxy.enabled=false
+  elseif recruited then
+    lastId=recruited:GetEntityID()
+    local ok,err=pcall(saveCompanion,"follow",recruited,"inactive")
+    if not ok then trace.write("companion.saveError",tostring(err)) end
   end
   local lockOk = pcall(updateCompanionLock)
   if not lockOk then pcall(releaseCompanionLock) end
@@ -1315,11 +1320,12 @@ registerForEvent("onUpdate", function(dt)
           actionReply, actionCheck = companion.attack(selected)
         elseif row.detail == "follow" or row.detail == "wait" or row.detail == "home" then
           local before = companion.mode(selected.entity)
-          actionReply = companion.act(row.detail, selected.entityID, pending)
-          if row.detail=="follow" and companion.intent(selected.entity)=="follow" then
-            local armed,err=pcall(proxy.arm,selected)
-            if not armed then trace.write("follow.proxyError",tostring(err)) end
+          local recruitReply
+          if row.detail=="follow" then
+            local ok,result=pcall(proxy.recruit,selected,companion,pending)
+            if ok then recruitReply=result else trace.write("follow.proxyError",tostring(result)) end
           end
+          actionReply = recruitReply or companion.act(row.detail, selected.entityID, pending)
           local ok, err = pcall(saveCompanion, row.detail, selected.entity, before)
           if not ok then trace.write("companion.saveError", tostring(err)) end
         else
@@ -1418,7 +1424,7 @@ registerForEvent("onDraw", function()
   if overlayOpen then
     ImGui.Begin("Настройки NightCityTalk")
     if read(function() return Game.GetDynamicEntitySystem():IsReady() end) then
-      proxy.enabled=ImGui.Checkbox("Эксперимент: замена выгруженного прохожего",proxy.enabled)
+      proxy.enabled=ImGui.Checkbox("Эксперимент: создать спутника при согласии",proxy.enabled)
     end
     if companion.target() then
       for _, seat in ipairs({{"Спереди справа","seat_front_right"},{"Сзади слева","seat_back_left"},{"Сзади справа","seat_back_right"}}) do

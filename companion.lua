@@ -121,9 +121,6 @@ end
 function M.target()
   return session and session.npc
 end
-function M.canReplaceOnDetach()
-  return session and not session.defense and not session.ride and not session.dialogue
-end
 function M.forgetWorld()
   session, tracked, detachNotice, lastFailedWorkspot, retryDelay = nil, nil, nil, nil, nil
 end
