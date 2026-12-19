@@ -171,6 +171,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 {"reply": "Не пойду без чёткой команды.", "consent": False},
                 {"reply": spoken, "consent": consent}]):
             assert cloud.reply("viktor", "Ну так пойдем со мной", []) == (spoken, "", expected)
+    for spoken, verdict, expected in (("Ладно, веди.", True, "follow"),
+                                      ("Сначала скажи, куда.", False, "none"),
+                                      ("Ладно, веди.", "true", "none")):
+        with patch.object(cloud, "complete", side_effect=[
+                {"action":"follow","quote":"пойдем"}, {"reply":spoken,"memory":"Обсудили дорогу."},
+                {"consent":verdict}]) as model:
+            answer, memory, action = cloud.reply("viktor","Принято, ну че пойдем?",[])
+            assert action == expected and spoken in model.call_args.args[0][-1]["content"]
+            if type(verdict) is bool:
+                assert (answer, memory) == (spoken,"Обсудили дорогу.")
+            else:
+                assert answer.endswith("?") and not memory
     for history in ([], previous):
         line = "Не знаю, кто там хочет гулять и наказывать, но мне свои дела надо делать. Не пойду."
         with patch.object(cloud, "complete", side_effect=[{"action":"follow","quote":"прогуляться"},

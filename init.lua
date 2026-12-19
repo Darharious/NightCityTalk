@@ -971,7 +971,7 @@ local function address(phrase, aim, voice)
     for name in pairs(nearby) do names[#names+1] = name end
     table.sort(names)
     local hint = #names > 0 and ("Рядом: " .. table.concat(names, ", ", 1, math.min(5, #names))) or "В радиусе 15 м персонажи не найдены."
-    return nil, "Не удалось определить собеседника. " .. hint
+    return nil, "Не удалось определить собеседника. " .. hint .. " Наведись на NPC перед записью или назови его по имени."
   end
   if next(matches, first) then return nil, "Подходят несколько персонажей. Уточните полное имя." end
   return accept(item, longest == 1 and "name_close" or "name")
@@ -1061,7 +1061,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.73 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.74 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)

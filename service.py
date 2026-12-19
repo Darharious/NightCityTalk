@@ -183,6 +183,11 @@ class Alice:
             previous = history[-1]
             rules += (" Предыдущий обмен только для понимания контекста, классифицируй текущую реплику: "
                       + json.dumps([previous["prompt"], previous["answer"]], ensure_ascii=False))
+            if mode == "inactive":
+                rules += (" Если в предыдущем обмене игрок звал тебя идти вместе, а ты спросил зачем, куда "
+                          "или что получишь взамен, его прямой ответ продолжает приглашение: action=follow, "
+                          "quote — точные слова текущего уточнения. Отмена приглашения, смена темы и просто "
+                          "предложение вещи вне таких переговоров не означают follow.")
         rules += (" Приглашение можно выразить разговорно, вопросом или предложением сделки. "
                   "«Пойдёшь со мной или нет?», «поможешь мне дойти до рынка?» — приглашения идти вместе прямо сейчас. "
                   "Обсуждение оплаты или возможной перестрелки в будущем не является просьбой атаковать сейчас.")
@@ -394,6 +399,9 @@ class Alice:
         else:
             system = anonymous(system)
             system += " Имя собеседника тебе неизвестно. Говори с ним на ты или вы, без имени. Упоминай знакомство или незнание имени только при прямом вопросе об этом."
+        if action == "follow":
+            system += (' Итоговый JSON содержит три обязательных поля: '
+                       '{"consent": <true или false>, "reply": "<твоя реплика>", "memory": "<память>"}.')
         messages = [{"role": "system", "content": system}]
         if previous_memory:
             messages.append({"role": "assistant", "content": "Мои воспоминания: " + previous_memory})
@@ -402,19 +410,31 @@ class Alice:
                              {"role": "assistant", "content": row["answer"]}])
         messages.append({"role": "user", "content": prompt})
         result = self.complete(messages, 0.6, 1500)
-        if isinstance(result, dict) and (COMMAND_LEAK.search(str(result.get("reply", ""))) or
-                (action == "follow" and type(result.get("consent")) is not bool)):
+        if isinstance(result, dict) and COMMAND_LEAK.search(str(result.get("reply", ""))):
             self.trace("turn.dialogueRetry", action=action)
             result = self.complete(messages + [{"role":"user","content":
                 "Сформируй ответ персонажа заново в заданном JSON. В реплике дай личный ответ собеседнику. "
                 "Если он пригласил тебя и запрошено поле consent, сам реши и заполни его логическим значением."}], 0.3, 1500)
-            if isinstance(result, dict) and (COMMAND_LEAK.search(str(result.get("reply", ""))) or
-                    (action == "follow" and type(result.get("consent")) is not bool)):
+            if isinstance(result, dict) and COMMAND_LEAK.search(str(result.get("reply", ""))):
                 raise DialogueError("Не удалось получить решение персонажа. Попробуйте ещё раз.")
         reply = result.get("reply") if isinstance(result, dict) else None
         if not isinstance(reply, str) or not reply.strip():
             raise DialogueError("Алиса не вернула текст реплики.")
         reply = reply.strip()
+        if action == "follow" and type(result.get("consent")) is not bool:
+            verdict = self.complete([
+                {"role":"system","content":
+                 "Определи только смысл уже сказанной реплики NPC в ответ на приглашение идти вместе. "
+                 "Верни JSON с единственным полем consent: true при согласии идти сейчас, false при отказе, "
+                 "вопросе, отложенном или ещё не выполненном условии. Не сочиняй новую реплику."},
+                {"role":"user","content":json.dumps({"предложение":prompt, "реплика NPC":reply}, ensure_ascii=False)}
+            ], 0, 128)
+            consent = verdict.get("consent")
+            self.trace("follow.consentRepair", valid=type(consent) is bool,
+                       consent=consent if type(consent) is bool else None)
+            if type(consent) is not bool:
+                return "Давай уточним: ты зовёшь меня пойти с тобой прямо сейчас?", previous_memory, "none"
+            result["consent"] = consent
         if pickup_context:
             claim_pattern = r"\b(?:возьму|беру|подберу|подниму|взял[аи]?|подобрал[аи]?|поднял[аи]?)\b"
             claim = re.search(claim_pattern, reply, re.I)
