@@ -26,6 +26,8 @@ local sys={IsReady=function() return true end,GetEntity=function() return standi
     creates=creates+1; return copy
   end,
   DeleteEntity=function(_,id) assert(id==copy); deletes=deletes+1; return true end}
+sys.GetTagged=function() return {} end
+sys.IsRestored=function() return true end
 local player={GetEntityID=function() return {hash=1} end,IsInCombat=function() return false end,GetMountedVehicle=function() end,
   GetWorldPosition=function() return {x=2,y=3,z=4} end,GetWorldOrientation=function() return {} end,
   GetWorldForward=function() return {x=1,y=0} end}
@@ -38,6 +40,8 @@ Vector4={new=function() return {} end}
 local comp={target=function() return active end,intent=function(npc) if npc==active then return 'follow' end end,
   act=function(_,id) assert(id==copy); active=standin end,release=function() active=nil end}
 local function tick() return proxy.tick(1,comp,false) end
+source.IsCharacterPolice=function() return false end
+source.IsAggressive=function() return false end
 local item={entity=source,id="npc:7:Тест",name="Тест"}
 assert(proxy.enabled); proxy.enabled=false
 assert(not proxy.recruit(item,comp)); assert(creates==0)
@@ -89,8 +93,14 @@ comp.act=function(_,id) assert(id==copy);active=standin end
 local row={hash='7',profile=item.id,mode='follow',template={hash=5,length=8,appearance="casual"}}
 assert(proxy.restore(row,nil) and proxy.restore(row,nil) and creates==3)
 assert(tick()==standin and proxy.identity(standin).profile==item.id)
+local retired=false
+sys.AssignTag=function(_,id,tag) assert(id==copy and tag=="NightCityTalk_RetiredBody"); retired=true end
+sys.UnassignTag=function(_,id,tag) assert(id==copy and tag=="NightCityTalk_7") end
+proxy.leaveBody(standin); assert(retired and not proxy.identity(standin))
 proxy.shutdown();assert(deletes==3)
 active=nil
+source.IsCharacterPolice=function() return true end; assert(not proxy.recruit(item,comp) and creates==3)
+source.IsCharacterPolice=function() return false end
 source.m_markAsQuest=true; assert(not proxy.recruit(item,comp) and creates==3)
 """)
 print("PASS: immediate consent, no duplicate request, source retired after binding, release, quest exclusion")

@@ -483,7 +483,7 @@ function M.defend(attacker, reasonCode)
   if not capable then
     s.nativeRetryId,s.nativeRetry=id,5
     trace.write("defense.civilianNative",tostring(id).." accepted="..tostring(ok and started==true))
-    if not (ok and started) then return end
+    -- An armed civilian with a tracker can still receive a threat through the normal fallback below.
   end
   s.defenseSkip=nil
   if not (ok and started) and not interactions.threat(s.npc, attacker) then

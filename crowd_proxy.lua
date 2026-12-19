@@ -36,6 +36,10 @@ function M.recruit(item,companion,turn)
   if not crowd or npc:IsVendor() or npc.m_markAsQuest then
     trace.write("follow.proxySkipped","not eligible crowd actor"); return
   end
+  if npc:IsCharacterPolice() or npc:IsAggressive() then
+    trace.write("follow.proxySkipped","combat actor uses original entity")
+    return
+  end
   local sys=M.readySystem()
   if not sys then trace.write("follow.proxySkipped","Codeware unavailable"); return end
   local player=Game.GetPlayer()
@@ -89,6 +93,34 @@ local function remove(c)
   return true
 end
 
+local bodyTag="NightCityTalk_RetiredBody"
+local cleanupAge=0
+
+function M.leaveBody(npc)
+  local c=M.identity(npc)
+  if not c then return end
+  M.reset()
+  local sys=M.readySystem()
+  if sys then
+    sys:AssignTag(c.proxy,CName.new(bodyTag))
+    sys:UnassignTag(c.proxy,CName.new("NightCityTalk_"..c.sourceHash))
+  end
+  trace.write("follow.bodyReleased",tostring(c.proxy.hash))
+end
+
+local function cleanupBodies()
+  local sys=M.readySystem()
+  local player=Game.GetPlayer()
+  if not sys or not player or not sys:IsRestored() then return end
+  local pos=player:GetWorldPosition()
+  for _,body in ipairs(sys:GetTagged(CName.new(bodyTag))) do
+    local p=body:GetWorldPosition()
+    if (p.x-pos.x)^2+(p.y-pos.y)^2+(p.z-pos.z)^2>120^2 then
+      sys:DeleteEntity(body:GetEntityID())
+    end
+  end
+end
+
 function M.restore(row,source,condition)
   if candidate then return true end
   local sys=M.readySystem()
@@ -128,6 +160,8 @@ function M.restore(row,source,condition)
 end
 
 function M.tick(dt,companion,onSwap)
+  cleanupAge=cleanupAge+dt
+  if cleanupAge>=10 then cleanupAge=0; cleanupBodies() end
   local c=candidate
   if not c then return end
   c.age=c.age+dt

@@ -43,6 +43,7 @@ def attach(path):
                SetLineData=function(_,line) caption=line.text; speaker=line.speakerName end} end} end,
            OnSubCreated=function() end,GetRootWidget=function() return {SetVisible=function() end} end})
       end end
+      ObserveAfter=Observe
       scnDialogLineData={new=function() return {} end}
       db = {exec=function(_,s) return execute(s) end, last_insert_rowid=last,
         nrows=function(_,s) local a=rows(s); local i=0; return function() i=i+1; return a[i] end end}

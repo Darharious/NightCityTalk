@@ -211,6 +211,7 @@ local function position(entity)
   local pan = norm > 0.001 and (x*f.y-y*f.x)/norm or 0
   return math.max(-1, math.min(1, pan)), 1/math.max(1, d/3)
 end
+local scannedIdentity
 local localizedNames = { ["47054"] = "Мисти", ["47082"] = "Виктор Вектор" }
 local profiles = {
   viktor = {"viktor", "viktor vektor", "vik", "vik vektor", "вик", "виктор", "виктор вектор"},
@@ -567,6 +568,12 @@ local function snapshot(item, aim, aimedDrop)
   if read(function() return npc:IsCharacterPolice() end) then facts[#facts+1] = "Полицейский" end
   if read(function() return npc:IsCharacterCivilian() end) then facts[#facts+1] = "Гражданский" end
   local affiliation = read(function() return npc:GetAffiliation() end)
+  local weather=read(function() return Game.GetWeatherSystem() end)
+  if weather then
+    fact("Текущая погода в игре: ", read(function() return weather:GetWeatherState().name.value end))
+    local rain=enum(read(function() return weather:GetRainIntensityType() end))
+    fact("Осадки: ", ({NoRain="без дождя",LightRain="небольшой дождь",HeavyRain="сильный дождь"})[rain])
+  end
   fact("Организация или группировка: ", affiliation)
   policeFile(npc, facts)
   gangLore(npc, facts, affiliation)
@@ -941,6 +948,7 @@ describe = function(npc)
     end
   end
   local id = npc:GetEntityID().hash
+  if scannedIdentity and scannedIdentity.hash==tostring(id) then name=scannedIdentity.name end
   return {id="npc:" .. tostring(id) .. ":" .. name, name=name, entity=npc, entityID=npc:GetEntityID()}
 end
 local function pick()
@@ -1177,7 +1185,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.85 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.86 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1222,6 +1230,7 @@ registerForEvent("onInit", function()
     if not ok then trace.write("observer.error", class .. " " .. tostring(err)) end
   end
   Observe("PlayerPuppet", "OnDetach", function()
+    scannedIdentity=nil
     world={poll=0}
     if eventTurn then cancelTurn("") end
     restoredIdentity=nil
@@ -1264,6 +1273,30 @@ registerForEvent("onInit", function()
       locked = false -- the game's new restriction owns the manager now
       cancelTurn("")
     end
+  end)
+  ObserveAfter("NPCPuppet","CompileScannerChunks",function(npc)
+    local identity=proxy.identity(npc)
+    local visible=read(function()
+      local preset=npc:GetRecord():ScannerModulePreset()
+      local forced=npc:GetPS():GetForcedScannerPreset()
+      if TDBID.IsValid(forced) then preset=TweakDBInterface.GetScannerModuleVisibilityPresetRecord(forced) end
+      return preset:ShoulShowName()
+    end)
+    if visible==false then return end
+    local defs=Game.GetAllBlackboardDefs().UI_ScannerModules
+    local board=Game.GetBlackboardSystem():Get(defs)
+    if not identity then
+      scannedIdentity=nil
+      local text=read(function() return FromVariant(board:GetVariant(defs.ScannerName)):GetDisplayName() end)
+      if text and text:match("^LocKey#") then text=read(function() return GetLocalizedText(text) end) end
+      if text and text~="" and text~="Житель Найт-Сити" and not text:match("^LocKey#") then
+        scannedIdentity={hash=tostring(npc:GetEntityID().hash),name=text}
+      end
+      return
+    end
+    local name=NewObject("ScannerName")
+    name:Set(identity.name)
+    board:SetVariant(defs.ScannerName,ToVariant(name),true)
   end)
   Observe("SubtitlesGameController", "OnInitialize", function(controller) hud = controller end)
   Observe("SubtitlesGameController", "OnUninitialize", function()
@@ -1393,6 +1426,7 @@ registerForEvent("onUpdate", function(dt)
       trace.write("companion.incapacitated",key(active:GetEntityID()).." "..(reason or down))
       companion.release()
       saveCompanion("home",active,"follow")
+      proxy.leaveBody(active)
       if pending and selected and key(selected.entityID)==key(active:GetEntityID()) then cancelTurn(reason or down) end
     end
   end
