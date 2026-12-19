@@ -95,7 +95,7 @@ def voice_profile(db, campaign, npc, gender):
     return model, voice, role, speed
 
 
-def delivery_profile(profile, activity):
+def delivery_profile(profile, activity, trace=quiet):
     model, voice, role, speed = profile
     match = re.search(r"(?:^|, )Подача реплики: ([^,]+)", activity or "")
     mood = match[1] if match else "спокойно"
@@ -103,7 +103,10 @@ def delivery_profile(profile, activity):
             "ослабленно": 0.82, "настороженно": 1.07}.get(mood, 1)
     if model == "livetts" and voice == "denis" and mood == "боевое напряжение":
         role = "formal"
-    return mood, (model, voice, role, round(speed * pace, 3))
+    requested = round(speed * pace, 3)
+    speed = min(1.2, max(0.9, requested)) if model == "livetts" else requested
+    trace("tts.delivery", mood=mood, voice=voice, role=role, requested_speed=requested, speed=speed)
+    return mood, (model, voice, role, speed)
 
 
 def post(url, data, key, content_type):
@@ -136,6 +139,9 @@ class Alice:
             raise
         except OSError as exc:
             self.trace(stage + ".error", error=type(exc).__name__, message=str(exc)[:600])
+            cause = getattr(exc, "reason", exc)
+            if stage == "llm" and (isinstance(cause, TimeoutError) or getattr(cause, "winerror", None) == 10060):
+                raise DialogueError("Фраза получена, но языковая модель не ответила вовремя. Повторите обращение.") from exc
             raise
         self.trace(stage + ".received", bytes=len(raw), duration_ms=round((time.monotonic()-started)*1000))
         return raw
@@ -184,6 +190,13 @@ class Alice:
                   "Для остальных реплик поле не нужно. «Не хочешь пойти со мной снять с одного чижика скальп?» — "
                   "follow, если зовут идти сейчас, либо обсуждение none. «Он просил напасть», «Ты бы напал?», "
                   "«Я не предлагаю тебе нападать» — none. Упоминание боя не даёт приказа.")
+        target = re.search(r"доступно attack_target: цель под прицелом — ([^,]+)", activity)
+        rules += (f" Режим сопровождения сейчас: {mode}. Цель под прицелом для атаки: "
+                  + (target[1] if target else "не подтверждена") + ". "
+                  "Обсуждение предложения, распределения добычи или ролей в будущем деле — none, "
+                  "в том числе «мы этих двоих положим и ты их шмот берёшь себе». "
+                  "Согласиться на сделку и начать движение сейчас — разные решения. "
+                  "Прямой приказ действующему спутнику атаковать сейчас распознавай даже без выбранной цели.")
         ground = re.findall(r"(?:подбор #\d+|На земле): [^()\n]+\([^()\n]*\)", activity)
         if "доступно truce" in activity:
             rules += (" Бой уже идёт. Ультиматум с возможностью отойти, сдаться или прекратить огонь — truce. "
@@ -242,6 +255,8 @@ class Alice:
                 return "none"
             if action == "pay" and not re.search(r"\b(?:дай(?:те)?|дашь|дадите|давай(?:те)?\s+(?:мне|денег|деньги|налич|\d)|одолж\w*|поделись|поделитесь|плати(?:те)?|заплати(?:те)?|сбрось|скинь(?:те)?|гони|отда(?:й|йте|вай)|переда(?:й|йте)|выдай|верни(?:те)?)\b",text) and not transfer:
                 return "none"
+        if action == "attack_target" and mode not in ("follow", "wait"):
+            return "none"
         if action in ("attack_target", "fight"):
             expected = "duel_now" if action == "fight" else "third_party_now"
             if result.get("combat_scope") != expected or re.search(
@@ -326,7 +341,11 @@ class Alice:
         if action == "fight" and "доступно fight" not in activity and not defeated:
             return "Драться с тобой не буду.", previous_memory, "none"
         if action == "attack_target" and "доступно attack_target" not in activity:
-            return "Я не могу напасть по этой просьбе.", previous_memory, "none"
+            if defeated:
+                return "Всё, с меня хватит. Я больше не дерусь.", previous_memory, "none"
+            if "attack_target: нет активного боевого ИИ" in activity:
+                return "Я не смогу прикрыть тебя в бою.", previous_memory, "none"
+            return "Ты про кого? Покажи, на кого смотришь.", previous_memory, "none"
         if action == "payment_status":
             return status_reply, previous_memory or "Ви спрашивал о переводе.", "none"
         if action == "wallet":
@@ -353,7 +372,9 @@ class Alice:
                               and action in ("none", "give_item", "pickup")
                               and not defeated and "Доступен только разговор:" not in activity)
         if action == "none" and not pickup_context:
-            system += " В этот ход вы только разговариваете. Не обещай выполнять игровые действия."
+            system += (" В этот ход вы только разговариваете. Не обещай выполнять игровые действия. "
+                       "Если договорились о будущем деле, можешь принять условия. Если осталось решить, "
+                       "выходить ли сейчас, уточни это, не объявляй, что уже идёшь.")
         if defeated:
             system += " Ты уже проиграл этот бой и не способен продолжать сопротивление. Отвечай как побеждённый; решение о твоей судьбе за собеседником."
         if action in ("offer_payment","give_item") and not pickup_context:
@@ -478,6 +499,7 @@ class Alice:
             if re.search(r"(?:у меня|нет у меня).{0,30}(?:нет|ни одного).{0,20}(?:денег|евро|бакс)", reply, re.I):
                 reply = "Уточни, что предлагаешь." if "заплачу" in prompt.casefold() else "Уточни, о чём речь."
         if defeated and (action in ("follow","fight","draw","truce","drop","pay","wait","home") or re.search(
+                r"\bя (?:ещ[её] )?(?:повоюю|продолжаю (?:бой|драться)|продолжу драться|сейчас (?:атакую|стреляю))\b|"
                 r"не сда[юм]|не сдам|бой.{0,18}(?:не (?:окончен|закончен)|продолж)|(?:ещ[её] )?не вс[её] (?:кончено|закончено)|продолжу (?:драться|бой)", reply, re.I)):
             return "Всё, с меня хватит. Я больше не дерусь.", "Этот бой проигран.", "none"
         if action == "pickup":
@@ -804,8 +826,7 @@ def process_one(db, provider):
     stage = "профиль голоса"
     try:
         profile = voice_profile(db, row["campaign"], row["npc"], gender)
-        mood, profile = delivery_profile(profile, activity)
-        trace("tts.delivery", mood=mood, voice=profile[1], role=profile[2], speed=profile[3])
+        _, profile = delivery_profile(profile, activity, trace)
         stage = "синтез " + profile[1]
         speech = provider.speak(row["npc"], answer, ident, profile)
         if not isinstance(provider, Demo):
