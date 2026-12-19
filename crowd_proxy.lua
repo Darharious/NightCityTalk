@@ -89,14 +89,38 @@ local function remove(c)
   return true
 end
 
-function M.restore(row,source)
+function M.restore(row,source,condition)
   if candidate then return true end
   local sys=M.readySystem()
   if not sys or not sys:IsRestored() then return false end
   local id=sys:GetTaggedID(CName.new("NightCityTalk_"..row.hash))
-  if not id or not EntityID.IsDefined(id) then return false end
-  local npc=sys:GetEntity(id)
-  if not npc or not npc:IsAttached() or not npc:IsActive() then return false end
+  if not id or not EntityID.IsDefined(id) then
+    if not row.template or not M.enabled then return false end
+    local t=row.template
+    local spec=NewObject("DynamicEntitySpec")
+    spec.recordID=TweakDBID.new(t.hash,t.length)
+    spec.appearanceName=CName.new(t.appearance)
+    local player=Game.GetPlayer()
+    if player:GetMountedVehicle() then return false end
+    local pos,fwd=player:GetWorldPosition(),player:GetWorldForward()
+    spec.position=Vector4.new(pos.x-1.6*fwd.x,pos.y-1.6*fwd.y,pos.z,1)
+    spec.orientation=player:GetWorldOrientation()
+    spec.tags={CName.new("NightCityTalk_"..row.hash)}
+    spec.alwaysSpawned,spec.spawnInView,spec.active=true,true,true
+    spec.persistSpawn,spec.persistState=true,true
+    id=sys:CreateEntity(spec)
+    if not id or not EntityID.IsDefined(id) then return false end
+    trace.write("follow.proxyRecreated",row.hash.." -> "..tostring(id.hash))
+  else
+    local npc=sys:GetEntity(id)
+    if not npc or not npc:IsAttached() then return false end
+    if condition then
+      local reason,down=condition(npc)
+      if reason or down then return false,reason or down end
+    end
+    if not npc:IsActive() then return false end
+    trace.write("follow.proxyRestored",row.hash.." -> "..tostring(id.hash))
+  end
   local prefix="npc:"..row.hash..":"
   candidate={source=source,sourceHash=row.hash,proxy=id,profile=row.profile,
     name=row.profile:sub(#prefix+1),age=0,mode=row.mode}
@@ -113,6 +137,11 @@ function M.tick(dt,companion,onSwap)
   c.poll=0
   local target=companion.target()
   local ours=target and target:GetEntityID().hash==c.proxy.hash
+  if c.bound and not target and not c.retire and M.enabled then
+    local sys=M.readySystem()
+    local npc=sys and sys:GetEntity(c.proxy)
+    if not npc or not npc:IsAttached() then M.reset(); return end
+  end
   if c.retire or not M.enabled or (target and not ours) or (c.bound and not ours) then
     if ours then companion.release() end
     remove(c)
@@ -161,6 +190,8 @@ function M.tick(dt,companion,onSwap)
     trace.write("follow.proxyBound",tostring(c.bound))
     if c.bound then return npc end
     if c.mode then c.retryAt=c.age+3 else c.retire=true end
+  elseif c.mode then
+    c.retryAt=c.age+2
   elseif c.age>12 then
     trace.write("follow.proxyTimeout",tostring(c.proxy.hash))
     c.retire=true
@@ -168,6 +199,6 @@ function M.tick(dt,companion,onSwap)
 end
 
 function M.shutdown()
-  if candidate then remove(candidate) end
+  if candidate and not candidate.bound then remove(candidate) else M.reset() end
 end
 return M

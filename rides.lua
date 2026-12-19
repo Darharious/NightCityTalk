@@ -176,6 +176,18 @@ end
 -- Use the native passenger-door choice. Its mount record supplies the seat
 -- to the game's regular interaction handler, including when facing the driver.
 function M.installDoorChoice(getSession)
+  local installed,why=pcall(Override,"ShouldExitVehicle","Check",function(self,context,original)
+    local s=getSession()
+    if s and s.ride and s.ride.seated and not s.ride.exiting then
+      local ok,stay=pcall(function()
+        local owner=ScriptExecutionContext.GetOwner(context)
+        return same(owner,s.npc) and same(mounted(owner),Game.GetPlayer():GetMountedVehicle())
+      end)
+      if ok and stay then return AIbehaviorConditionOutcomes.False end
+    end
+    return original(context)
+  end)
+  if not installed then trace.write("ride.seatGuardUnavailable",tostring(why)) end
   local function regularPassenger(s, parent, child, slot)
     local player = Game.GetPlayer()
     if child.hash ~= player:GetEntityID().hash or slot == s.ride.slot
@@ -410,6 +422,18 @@ local function update(s, player, seconds, stop)
     end
     return true
   end
+  if not seated and r.seated and together and not EntityID.IsDefined(info.parentId) then
+    r.lostSeatAge=(r.lostSeatAge or 0)+seconds
+    if r.lostSeatAge<=3 then return true end
+    if not r.reboarded and math.abs(vehicle:GetCurrentSpeed())<=1 and available(vehicle,r.slot) then
+      local cmd=seatCommand(vehicle,r.slot,"AIMountCommand")
+      if cmd and s.ai:SendCommand(cmd) then
+        r.reboarded,r.seated,r.age,r.seatCommand=true,false,0,cmd
+        trace.write("ride.reboard",tostring(r.slot))
+        return true
+      end
+    end
+  elseif seated then r.lostSeatAge=nil end
   if not seated then
     local gap=vehicleDistance(s.npc,vehicle)
     local speed=math.abs(vehicle:GetCurrentSpeed())
@@ -454,14 +478,41 @@ local function update(s, player, seconds, stop)
     trace.write("ride.seated", tostring(r.slot))
   end
   if (r.asDriver or r.waitForPlayer) and not together and r.age > 60 then M.cancel(s); return false, true end
-  local speedLimit = 12
+  local combat=player.IsInCombat and player:IsInCombat()
+  if together and combat and r.age>=(r.nextFire or 0) then
+    r.nextFire=r.age+3
+    local ok,result=pcall(function()
+      local api=require("interactions")
+      if not api.canFight(s.npc) then return "no combat AI" end
+      local vs=Game.GetVehicleSystem()
+      local allowed
+      if r.asDriver then allowed=vs:CanDriverShootInCarChase(r.id)
+      else allowed=vs:CanPassengersShootInCarChase(r.id) end
+      if not allowed then return "seat restricted" end
+      for _,entry in ipairs(player:GetTargetTrackerComponent():GetHostileThreats(false) or {}) do
+        local enemy=entry.entity
+        if enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,s.npc) and not api.hasTruce(enemy)
+            and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
+          if r.fireTarget~=enemy:GetEntityID().hash or not api.inCombat(s.npc) then
+            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then return "target rejected" end
+            r.fireTarget=enemy:GetEntityID().hash
+            api.drawForDefense(s.npc)
+          end
+          return "native target="..tostring(r.fireTarget)
+        end
+      end
+      return "no hostile target"
+    end)
+    if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
+  elseif not combat then r.fireTarget,r.fireStatus=nil,nil end
   if r.asDriver and together then
-    if (player.IsInCombat and player:IsInCombat()) or (s.npc.GetHighLevelStateFromBlackboard and require('interactions').inCombat(s.npc)) then speedLimit = 26 end
-    local pin=marker()
+    local ok,heat=pcall(function() return player:GetPreventionSystem():GetHeatStage() end)
+    local stars=ok and (tonumber(tostring(heat):match("Heat_([0-5])")) or tonumber(heat))
+    local escape=combat==true or (type(stars)=='number' and stars>0)
+    local pin=not escape and marker() or nil
     local old=r.destination
-    local moved = pin and (not old or (pin.x-old.x)^2+(pin.y-old.y)^2+(pin.z-old.z)^2>1)
-    local speedChanged = r.driveCommand and not r.routeEnded and r.speedLimit ~= speedLimit
-    if moved or speedChanged or r.routeStopping then
+    local moved=pin and (not old or (pin.x-old.x)^2+(pin.y-old.y)^2+(pin.z-old.z)^2>1)
+    if moved or escape~=(r.escape==true) or r.routeStopping then
       if r.driveCommand then
         if not r.routeStopping then
           cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
@@ -470,27 +521,38 @@ local function update(s, player, seconds, stop)
         local state=vehicle:GetAIComponent():GetCommandState(r.driveCommand)
         if state==AICommandState.Executing or state==AICommandState.Enqueued then return true end
       end
-      r.destination,r.driveCommand,r.routeEnded,r.routeStopping=pin or old,nil,nil,nil
-      trace.write("ride.waypoint",string.format("%.1f %.1f %.1f",r.destination.x,r.destination.y,r.destination.z))
+      if not escape then r.destination=pin end
+      r.escape,r.driveCommand,r.routeEnded,r.routeStopping,r.retryDrive=escape,nil,nil,nil,nil
+      if moved then trace.write("ride.waypoint",string.format("%.1f %.1f %.1f",pin.x,pin.y,pin.z)) end
+      trace.write("ride.navigation",escape and "escape" or "waypoint")
     end
   end
-  if r.destination and together and not r.driveCommand and not r.routeEnded then
+  if r.escape and r.routeEnded and r.age>=(r.retryDrive or 0) then
+    r.driveCommand,r.routeEnded=nil,nil
+  end
+  if (r.escape or r.destination) and together and not r.driveCommand and not r.routeEnded then
     if not driver(s.npc) then M.cancel(s); return false, true end
-    local cmd = NewObject("AIVehicleDriveToPointAutonomousCommand")
-    cmd.targetPosition, cmd.minimumDistanceToTarget = r.destination, 6
-    cmd.maxSpeed, cmd.driveDownTheRoadIndefinitely = speedLimit, false
-    if speedLimit>12 then cmd.minSpeed=10 end
+    local cmd
+    if r.escape then
+      cmd=NewObject("AIVehiclePanicCommand")
+      cmd.allowSimplifiedMovement,cmd.ignoreTickets,cmd.useSpeedBasedLookupRange=true,true,true
+      cmd.tryDriveAwayFromPlayer=false
+    else
+      cmd=NewObject("AIVehicleDriveToPointAutonomousCommand")
+      cmd.targetPosition,cmd.minimumDistanceToTarget,cmd.maxSpeed=r.destination,6,12
+      cmd.driveDownTheRoadIndefinitely=false
+    end
     if not vehicle:GetAIComponent():SendCommand(cmd) then
-      trace.write("ride.routeRejected", tostring(r.id.hash))
-      r.routeEnded=true
+      trace.write("ride.routeRejected",tostring(r.id.hash))
+      r.routeEnded,r.retryDrive=true,r.age+4
       return true
     end
-    r.driveCommand, r.speedLimit = cmd, speedLimit
-    trace.write("ride.route", tostring(r.id.hash).." maxSpeed="..speedLimit)
+    r.driveCommand=cmd
+    trace.write("ride.route",tostring(r.id.hash)..(r.escape and " native escape" or " maxSpeed=12"))
   elseif r.driveCommand and not r.routeEnded then
     local state = vehicle:GetAIComponent():GetCommandState(r.driveCommand)
     if state == AICommandState.Success or state == AICommandState.Failure or state == AICommandState.Interrupted or state == AICommandState.Cancelled then
-      r.routeEnded = true
+      r.routeEnded,r.retryDrive=true,r.age+4
       trace.write("ride.routeEnd", tostring(state))
     end
   end
@@ -502,6 +564,7 @@ function M.update(s, player, seconds, stop)
   local ok, busy, ended, failure = pcall(update,s,player,seconds,stop)
   if ok then return busy, ended, failure end
   if s.rideError ~= tostring(busy) then trace.write("ride.error", tostring(busy)); s.rideError = tostring(busy) end
+  if s.ride and s.ride.seated then return true end
   if s.ride then M.cancel(s); return false, true end
 end
 return M

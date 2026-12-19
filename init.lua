@@ -407,12 +407,24 @@ local function saveCompanion(action, npc, before)
   end
   if companion.intent(npc) ~= action then return end
   local profile = describe(npc).id
+  local function rememberTemplate(snapshotId)
+    if not origin then return end
+    local ok,err=pcall(function()
+      local record=npc:GetRecordID()
+      local appearance=npc:GetCurrentAppearanceName()
+      assert(db:exec("INSERT OR IGNORE INTO companion_templates VALUES("..snapshotId..","..
+        tonumber(record.hash)..","..tonumber(record.length)..","..quote(appearance.value or "")..")")==0)
+    end)
+    if not ok then trace.write("companion.templateError",tostring(err)) end
+  end
   for row in db:nrows("SELECT * FROM companion_snapshots WHERE id=" .. snapshot) do
-    if row.actor == actor and row.hash == hash and row.mode == action and row.profile == profile and (tonumber(row.managed)==1)==(origin~=nil) then return end
+    if row.actor == actor and row.hash == hash and row.mode == action and row.profile == profile and (tonumber(row.managed)==1)==(origin~=nil) then rememberTemplate(snapshot); return end
   end
   assert(db:exec("INSERT INTO companion_snapshots(actor,hash,mode,profile,managed) VALUES(" ..
     quote(actor) .. "," .. quote(hash) .. "," .. quote(action) .. "," .. quote(profile) .. "," .. (origin and "1" or "0") .. ")") == 0)
-  quests:SetFactStr(companionFact, db:last_insert_rowid())
+  local snapshotId=db:last_insert_rowid()
+  quests:SetFactStr(companionFact,snapshotId)
+  rememberTemplate(snapshotId)
   restoreAge = nil
   trace.write("companion.saved", action .. " " .. actor)
 end
@@ -428,7 +440,13 @@ local function restoreCompanion(dt)
   if row then
     local id = attachedIds[row.hash]
     if tonumber(row.managed)==1 then
-      if proxy.restore(row,id) then restoreAge=nil end
+      for t in db:nrows("SELECT * FROM companion_templates WHERE snapshot="..snapshot) do row.template=t end
+      local restored,ended=proxy.restore(row,id,condition)
+      if ended then
+        Game.GetQuestsSystem():SetFactStr(companionFact,0)
+        trace.write("companion.restoreEnded",row.hash.." "..ended)
+      end
+      if restored or ended then restoreAge=nil end
       return
     end
     local npc = id and Game.FindEntityByID(id)
@@ -437,7 +455,13 @@ local function restoreCompanion(dt)
       return
     end
     local reason, down = condition(npc)
-    if reason or down or interactions.questReason(npc) or nativeDialogue(npc) then stableActor = nil; return end
+    if reason or down then
+      Game.GetQuestsSystem():SetFactStr(companionFact,0)
+      trace.write("companion.restoreEnded",row.hash.." "..(reason or down))
+      stableActor,restoreAge=nil,nil
+      return
+    end
+    if interactions.questReason(npc) or nativeDialogue(npc) then stableActor = nil; return end
     if not stableActor or stableActor.snapshot ~= snapshot then
       stableActor = {snapshot=snapshot, hash=row.hash, since=clipClock}
       return
@@ -583,6 +607,8 @@ local function snapshot(item, aim, aimedDrop)
   if read(function() return StatusEffectSystem.ObjectHasStatusEffectOfType(npc, gamedataStatusEffectType.Wounded) end) then
     facts[#facts+1] = "Ранен"
   end
+  local ride=companion.rideState(npc)
+  if ride then facts[#facts+1]="Поездка: "..ride end
   local stars = wantedLevel(Game.GetPlayer())
   if stars then
     facts[#facts+1] = "Полицейский розыск собеседника: " .. stars .. "/5" .. (stars==0 and " (розыска нет)" or "")
@@ -821,7 +847,7 @@ local function snapshot(item, aim, aimedDrop)
   end
   if aim and aim.hash ~= item.entityID.hash and not down and (mode == "follow" or mode == "wait") then
     local target = read(function() return Game.FindEntityByID(aim) end)
-    if target and read(function() return target:IsNPC() and target:IsActive() end) and interactions.canFight(npc) then
+    if target and read(function() return target:IsNPC() and target:IsActive() end) and interactions.canTryDefense(npc) then
       trace.write("turn.aimTarget", item.name .. " -> " .. describe(target).name .. " id=" .. tostring(aim.hash))
       item.attackId = aim
       facts[#facts+1] = "доступно attack_target: цель под прицелом — " .. describe(target).name
@@ -841,7 +867,7 @@ local function snapshot(item, aim, aimedDrop)
     if not item.offer.fight then actions[#actions+1] = down and "fight: выведен из боя" or "fight: игра не подтвердила возможность боя с Ви" end
     local attackStatus = item.attackId and "attack_target доступно" or
       ((mode ~= "follow" and mode ~= "wait") and "attack_target: нужен спутник" or
-      (not interactions.canFight(npc) and "attack_target: нет активного боевого ИИ с отслеживанием цели" or "attack_target: нужна другая активная цель под прицелом"))
+      (not interactions.canTryDefense(npc) and "attack_target: нет активного боевого ИИ с отслеживанием цели" or "attack_target: нужна другая активная цель под прицелом"))
     actions[#actions+1] = attackStatus
     if not item.attackId then facts[#facts+1] = attackStatus end
   end
@@ -1151,7 +1177,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.83 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.84 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1174,8 +1200,8 @@ registerForEvent("onInit", function()
       local source = evt.hitEvent.attackData:GetInstigator()
       if not source then return end
       local playerId = player:GetEntityID().hash
-      if companion.isDefending(source) and victim:IsNPC() then
-        trace.write("defense.hit", "source=" .. tostring(source:GetEntityID().hash) .. " target=" .. tostring(victim:GetEntityID().hash))
+      if (companion.isDefending(source) or companion.rideState(source)) and victim:IsNPC() and victim:GetEntityID().hash~=source:GetEntityID().hash then
+        trace.write(companion.rideState(source) and "ride.hit" or "defense.hit", "source=" .. tostring(source:GetEntityID().hash) .. " target=" .. tostring(victim:GetEntityID().hash))
       end
       if victim:GetEntityID().hash == playerId and source:IsNPC() then
         rememberCombat(source, "hit_v")
@@ -1263,6 +1289,7 @@ registerForEvent("onInit", function()
     if not columns[col] then db:exec("ALTER TABLE turns ADD COLUMN " .. col .. " TEXT NOT NULL DEFAULT ''") end
   end
   db:exec("CREATE TABLE IF NOT EXISTS companion_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT, hash TEXT, mode TEXT)")
+  db:exec("CREATE TABLE IF NOT EXISTS companion_templates (snapshot INTEGER PRIMARY KEY, hash INTEGER, length INTEGER, appearance TEXT)")
   local hasProfile,hasManaged=false,false
   for col in db:nrows("PRAGMA table_info(companion_snapshots)") do
     if col.name=="profile" then hasProfile=true end
@@ -1358,15 +1385,26 @@ registerForEvent("onUpdate", function(dt)
   if actionCheck and pending == actionId then actionCheck.age = actionCheck.age + dt end
   if previousAim and previousAim ~= key(lastId) and key(aimedId()) ~= previousAim then previousAim = nil end
   stopMicrophone()
+  local active=companion.target()
+  if active and hud and read(function() return active:IsAttached() end) and clipClock>=(world.healthAt or 0) then
+    world.healthAt=clipClock+0.25
+    local reason,down=condition(active)
+    if reason or down then
+      trace.write("companion.incapacitated",key(active:GetEntityID()).." "..(reason or down))
+      companion.release()
+      saveCompanion("home",active,"follow")
+      if pending and selected and key(selected.entityID)==key(active:GetEntityID()) then cancelTurn(reason or down) end
+    end
+  end
   local notice, failedActor, detached = companion.update(dt)
-  if detached and not companion.target() then restoreAge, stableActor = 0, nil end
+  if detached and not companion.target() then proxy.reset(); restoreAge, stableActor = 0, nil end
   if failedActor then
     local ok, err = pcall(saveCompanion, "home", failedActor, "follow")
     if not ok then trace.write("companion.saveError", tostring(err)) end
   end
   local proxyOk, recruited=pcall(proxy.tick,dt,companion,function(source,npc)
-    if selected and selected.entity==source then selected.entity,selected.entityID=npc,npc:GetEntityID() end
-    if previewActors.target==source then previewActors.target=npc end
+    if selected and key(selected.entityID)==key(source:GetEntityID()) then selected.entity,selected.entityID=npc,npc:GetEntityID() end
+    if previewActors.target and key(previewActors.target:GetEntityID())==key(source:GetEntityID()) then previewActors.target=npc end
     if playback and playback.actorKey==key(source:GetEntityID()) then playback.entity,playback.actorKey=npc,key(npc:GetEntityID()) end
   end)
   if not proxyOk then

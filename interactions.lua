@@ -154,6 +154,16 @@ function M.activeWeapon(npc)
   if not loot then return weapon end
 end
 
+function M.canTryDefense(npc)
+  if M.canFight(npc) then return true end
+  return attempt(function()
+    if not npc:IsActive() or not npc:GetTargetTrackerComponent() then return false end
+    local held=M.activeWeapon(npc)
+    local kind=held and tostring(RPGManager.GetItemType(held:GetItemID()))
+    return (kind and kind:match("Wea_") and not kind:find("Wea_Fists",1,true)) or inventory(npc)~=nil
+  end)==true
+end
+
 function M.drawForDefense(npc)
   local current = M.activeWeapon(npc)
   if current then

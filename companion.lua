@@ -137,6 +137,14 @@ function M.mode(npc)
   if npc and session and npc:GetEntityID().hash ~= session.entityID.hash then return "inactive" end
   return session and session.mode or "inactive"
 end
+function M.rideState(npc)
+  local s=session
+  if s and s.ride and s.ride.seated and s.entityID.hash==npc:GetEntityID().hash then
+    if not s.ride.asDriver then return "едешь на пассажирском месте" end
+    return s.ride.escape and "ведёшь машину, пытаешься оторваться от преследования" or
+      (s.ride.destination and "ведёшь машину к метке собеседника; название места неизвестно" or "за рулём, ждёшь маршрут")
+  end
+end
 function M.reportedMode(npc)
   local mode = M.mode(npc)
   if mode == "follow" and session.pendingFollow then return "follow_pending" end
@@ -452,15 +460,15 @@ function M.defend(attacker, reasonCode)
   if interactions.hasTruce(attacker) or interactions.questReason(s.npc) or interactions.questReason(attacker) then return end
   local id = attacker:GetEntityID().hash
   if id == s.entityID.hash or id == player:GetEntityID().hash then return end
+  local capable=interactions.canFight(s.npc)
   local reason = distressed(s.npc)
   if reason ~= "Surrender" and (reason == "Flee" or reason == "Panic") and interactions.canFight(s.npc) then reason = nil end
   if not reason and not s.npc:IsActive() then reason = "inactive" end
-  if not reason and not interactions.canFight(s.npc) then reason = "no combat capability" end
+  if not reason and not interactions.canTryDefense(s.npc) then reason = "no combat capability" end
   if reason then
     if s.defenseSkip ~= reason then trace.write("defense.skipped", tostring(reason)); s.defenseSkip = reason end
     return
   end
-  s.defenseSkip = nil
   if Game.GetSceneSystem():GetScriptInterface():IsEntityInDialogue(s.entityID) then return end
   if distance(s.npc:GetWorldPosition(), player:GetWorldPosition()) > 35 then return end
   if s.defense and s.defense.target == id then return true end
@@ -469,8 +477,15 @@ function M.defend(attacker, reasonCode)
     if current and current:IsActive() and not interactions.hasTruce(current)
         and TargetTrackingExtension.IsThreatInThreatList(current, player, false, true) then return true end
   end
+  if not capable and s.nativeRetryId==id and (s.nativeRetry or 0)>0 then return end
   local known, trackedBefore = pcall(TargetTrackingExtension.IsThreatInThreatList, s.npc, attacker, false, true)
   local ok, started = pcall(function() return AIActionHelper.TryStartCombatWithTarget(s.npc, attacker) end)
+  if not capable then
+    s.nativeRetryId,s.nativeRetry=id,5
+    trace.write("defense.civilianNative",tostring(id).." accepted="..tostring(ok and started==true))
+    if not (ok and started) then return end
+  end
+  s.defenseSkip=nil
   if not (ok and started) and not interactions.threat(s.npc, attacker) then
     trace.write("defense.skipped", "engine rejected target")
     return
@@ -483,11 +498,13 @@ function M.defend(attacker, reasonCode)
     weaponMissing = ok and outcome == "no inventory weapon"
     trace.write("defense.weapon", tostring(outcome))
   end
-  trace.write("defense.requestCombatBegin", tostring(id))
-  local changed, err = pcall(function()
-    NPCPuppet.ChangeHighLevelState(s.npc, gamedataNPCHighLevelState.Combat)
-  end)
-  trace.write("defense.requestCombat", tostring(id) .. " requested=" .. tostring(changed) .. (changed and "" or " " .. tostring(err)))
+  if capable then
+    trace.write("defense.requestCombatBegin", tostring(id))
+    local changed, err = pcall(function()
+      NPCPuppet.ChangeHighLevelState(s.npc, gamedataNPCHighLevelState.Combat)
+    end)
+    trace.write("defense.requestCombat", tostring(id) .. " requested=" .. tostring(changed) .. (changed and "" or " " .. tostring(err)))
+  end
   clearDefenseTarget(s)
   local bound, assigned = pcall(function()
     local ready, context = s.ai:GetScriptContext()
@@ -533,7 +550,7 @@ function M.attack(item)
   local ok, started = pcall(function()
     if not session or not item.attackId or session.entityID.hash ~= item.entityID.hash then return end
     local target = Game.FindEntityByID(item.attackId)
-    if not target or not target:IsAttached() or not target:IsActive() or not interactions.canFight(session.npc) then return end
+    if not target or not target:IsAttached() or not target:IsActive() or not interactions.canTryDefense(session.npc) then return end
     if distance(target:GetWorldPosition(), Game.GetPlayer():GetWorldPosition()) > 35 then return end
     return M.defend(target, "order")
   end)
@@ -599,6 +616,7 @@ local function monitor(s, seconds)
     endDetached(s)
     return
   end
+  if s.nativeRetry then s.nativeRetry=s.nativeRetry-seconds end
   if s.despawnAge then s.despawnAge=s.despawnAge+seconds end
   s.snapshotAge=(s.snapshotAge or 3)+seconds
   if s.snapshotAge>=3 then

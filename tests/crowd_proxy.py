@@ -79,6 +79,18 @@ present=true
 comp.act=function() end
 assert(proxy.recruit(item,comp)); tick(); tick()
 assert(present and creates==2 and deletes==3)
-source.m_markAsQuest=true; assert(not proxy.recruit(item,comp) and creates==2)
+sys.GetTaggedID=function() return nil end
+TweakDBID={new=function(hash,len) assert(hash==5 and len==8); return "Character.test" end}
+sys.CreateEntity=function(_,spec)
+  assert(spec.recordID=="Character.test" and spec.appearanceName=="casual" and spec.persistState)
+  creates=creates+1;return copy
+end
+comp.act=function(_,id) assert(id==copy);active=standin end
+local row={hash='7',profile=item.id,mode='follow',template={hash=5,length=8,appearance="casual"}}
+assert(proxy.restore(row,nil) and proxy.restore(row,nil) and creates==3)
+assert(tick()==standin and proxy.identity(standin).profile==item.id)
+proxy.shutdown();assert(deletes==3)
+active=nil
+source.m_markAsQuest=true; assert(not proxy.recruit(item,comp) and creates==3)
 """)
 print("PASS: immediate consent, no duplicate request, source retired after binding, release, quest exclusion")

@@ -1032,7 +1032,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
           GameObject.GetActiveWeapon=function() return {GetItemID=function() return "katana" end} end
           RPGManager.GetItemType=function(id) if id=="katana" then return "Wea_Katana" end;return originalType(id) end
           actor.GetTargetTrackerComponent=function() return {} end
-          assert(not require("interactions").canFight(actor))
+          assert(not require("interactions").canFight(actor) and require("interactions").canTryDefense(actor))
           local prior=issued
           hit(foe,10)
           assert(not victim and issued==prior and not require("companion").isDefending(actor))
@@ -1134,6 +1134,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
       fighting=false; victim=nil
     """)
     command("Возвращайся", "home")
+    with patch.object(cloud,"complete",return_value={"action":"drive","quote":"куда едем"}):
+        assert cloud.intent("куда едем товарищ полицейский","follow")=="none"
     for phrase in ("Не хочешь пойти с одного чижика скальп снять?", "Я не предлагаю тебе нападать"):
         with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":phrase,"combat_scope":"third_party_now"}):
             assert cloud.intent(phrase, "follow") == "none"
@@ -1474,6 +1476,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
       ScriptedPuppet.IsUnconscious=function(n) return n==actor and asleep end
       ScriptedPuppet.IsDefeated=function(n) return n==actor and defeated end
     """)
+    for flag in ("asleep","defeated","fallen","deadState"):
+        g.physicalState="Relaxed"
+        command("Пойдём","follow")
+        assert lua.eval('require("companion").target()~=nil')
+        if flag=="deadState": g.physicalState="Dead"
+        else: setattr(g,flag,True)
+        g.events.onUpdate(0.6)
+        assert not lua.eval('require("companion").target()') and g.saveFacts["nightcitytalk_companion_snapshot"]==0
+        setattr(g,flag,False)
     def address_actor():
         g.mic(True)
         g.mic(False)
@@ -1581,13 +1592,25 @@ boarding.execute("""
   assert(ride.update(s,player,1) and #sent==2)
   x=45
   assert(ride.update(s,player,1) and sent[3].targetPosition.x==45)
+  local shots=0
+  local enemy={IsNPC=function() return true end,IsActive=function() return true end,GetEntityID=function() return {hash=88} end}
+  package.loaded.interactions={canFight=function() return true end,hasTruce=function() return false end,
+    inCombat=function() return true end,drawForDefense=function() shots=shots+1 end}
+  Game.GetVehicleSystem=function() return {CanDriverShootInCarChase=function() return true end,
+    CanPassengersShootInCarChase=function() return true end} end
+  player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end
+  TargetTrackingExtension={IsThreatInThreatList=function(target,p) return target==enemy and p==player end}
+  AIActionHelper={TryStartCombatWithTarget=function(n,t) return n==npc and t==enemy end}
   player.IsInCombat=function() return true end
-  assert(ride.update(s,player,1) and sent[4].maxSpeed==26 and sent[4].targetPosition.x==45)
-  assert(ride.update(s,player,1) and #sent==4)
+  assert(ride.update(s,player,1) and sent[4].ignoreTickets and not sent[4].targetPosition)
+  assert(ride.update(s,player,1) and #sent==4 and shots==1 and s.ride.seated)
   x=65
-  assert(ride.update(s,player,1) and sent[5].targetPosition.x==65 and sent[5].maxSpeed==26)
+  assert(ride.update(s,player,1) and #sent==4)
   player.IsInCombat=function() return false end
-  assert(ride.update(s,player,1) and sent[6].maxSpeed==12 and sent[6].targetPosition.x==65)
+  player.GetPreventionSystem=function() return {GetHeatStage=function() return "Heat_2" end} end
+  assert(ride.update(s,player,1) and #sent==4)
+  player.GetPreventionSystem=function() return {GetHeatStage=function() return "Heat_0" end} end
+  assert(ride.update(s,player,1) and sent[5].maxSpeed==12 and sent[5].targetPosition.x==65)
   player.GetMountedVehicle=function() end
   assert(ride.update(s,player,1) and s.ride.exitCommand)
   mount=nil
@@ -1595,5 +1618,10 @@ boarding.execute("""
   pose="stand"
   local busy,ended=ride.update(s,player,1)
   assert(not busy and ended and not s.ride and events["ride.exitConfirmed"])
+  mount={parentId=car:GetEntityID(),slotId={id="passenger"}}
+  player.GetMountedVehicle=function() return car end
+  player.IsInCombat=function() return true end
+  s.ride={id=car:GetEntityID(),slot="passenger",age=0,seated=true}
+  assert(ride.update(s,player,1) and s.ride.seated and shots==2 and #sent==6)
 """)
 print("PASS: Lua UI + SQLite + companion, trace, restart, two NPCs, two playthroughs, mocked AI and WAV, boarding, failures")
