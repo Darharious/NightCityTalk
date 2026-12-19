@@ -42,7 +42,20 @@ function M.recruit(item,companion,turn)
   if not npc:IsAttached() or not npc:IsActive() or npc:IsDead() or player:IsInCombat()
       or player:GetMountedVehicle() or require("interactions").questReason(npc) then trace.write("follow.proxySkipped","actor or player busy"); return end
   local scene=Game.GetSceneSystem():GetScriptInterface()
-  if scene:IsEntityInScene(player:GetEntityID()) or scene:IsEntityInDialogue(npc:GetEntityID()) then trace.write("follow.proxySkipped","scene or dialogue active"); return end
+  local playerScene=scene:IsEntityInScene(player:GetEntityID())
+  local playerDialogue=scene:IsEntityInDialogue(player:GetEntityID())
+  local npcDialogue=scene:IsEntityInDialogue(npc:GetEntityID())
+  local tier
+  if playerScene then
+    local ok, value=pcall(function() return PlayerPuppet.GetSceneTier(player) end)
+    if ok then tier=value end
+  end
+  trace.write("follow.sceneCheck",string.format("turn=%s playerScene=%s tier=%s playerDialogue=%s npcDialogue=%s",
+    tostring(turn),tostring(playerScene),tostring(tier),tostring(playerDialogue),tostring(npcDialogue)))
+  if playerDialogue or npcDialogue or (playerScene and tier~=1) then
+    trace.write("follow.proxySkipped","native scene or dialogue active")
+    return "Дождись окончания игровой сцены и позови меня ещё раз.", "sceneBusy"
+  end
   local c={source=npc:GetEntityID(), record=npc:GetRecordID(), appearance=npc:GetCurrentAppearanceName(),
     name=item.name, profile=item.id, age=0, turn=turn}
   local spec=NewObject("DynamicEntitySpec")

@@ -455,7 +455,8 @@ local function restoreCompanion(dt)
       trace.write("companion.restoredName", restoredIdentity.name .. " id=" .. row.hash)
     end
     if row.mode=="follow" then
-      local ok, reply=pcall(proxy.recruit,describe(npc),companion)
+      local ok, reply, reason=pcall(proxy.recruit,describe(npc),companion)
+      if ok and reason=="sceneBusy" then restoreAge=0; return end
       if ok and reply then return end
       if not ok then trace.write("follow.proxyError",tostring(reply)) end
     end
@@ -1130,7 +1131,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.79 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.80 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)

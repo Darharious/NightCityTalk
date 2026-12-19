@@ -47,6 +47,18 @@ assert(not proxy.readySystem() and not proxy.recruit(item,comp) and creates==0)
 Game=originalGame
 source.IsCrowd=function() return false end
 source.GetRecord=function() return {IsCrowd=function() return true end} end
+local tier, playerDialogue, npcDialogue = 2,false,false
+PlayerPuppet={GetSceneTier=function() return tier end}
+Game.GetSceneSystem=function() return {GetScriptInterface=function() return {
+  IsEntityInScene=function(_,id) return id.hash==1 end,
+  IsEntityInDialogue=function(_,id) return (id.hash==1 and playerDialogue) or (id.hash==7 and npcDialogue) end}
+end} end
+assert(select(2,proxy.recruit(item,comp))=="sceneBusy" and creates==0)
+tier,playerDialogue=1,true
+assert(select(2,proxy.recruit(item,comp))=="sceneBusy" and creates==0)
+playerDialogue,npcDialogue=false,true
+assert(select(2,proxy.recruit(item,comp))=="sceneBusy" and creates==0)
+npcDialogue=false
 assert(proxy.recruit(item,comp)); assert(creates==1 and not active)
 proxy.recruit(item,comp); assert(creates==1)
 assert(tick()==standin and proxy.sourceOfActiveCopy(original))
