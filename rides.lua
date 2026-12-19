@@ -1,0 +1,502 @@
+local M = {}
+local trace = require("trace")
+
+local function same(a, b)
+  return a and b and a:GetEntityID().hash == b:GetEntityID().hash
+end
+
+local function mounted(npc)
+  local info = Game.GetMountingFacility():GetMountingInfoSingleWithObjects(npc)
+  if EntityID.IsDefined(info.parentId) then return Game.FindEntityByID(info.parentId) end
+end
+
+local function driver(npc)
+  local info = Game.GetMountingFacility():GetMountingInfoSingleWithObjects(npc)
+  return EntityID.IsDefined(info.parentId) and info.slotId.id == VehicleComponent.GetDriverSlotName()
+end
+
+local function available(car, slot)
+  local mountSlot = MountingSlotId.new()
+  mountSlot.id = slot
+  local info = Game.GetMountingFacility():GetMountingInfoSingleWithIds(EntityID.new(), car:GetEntityID(), mountSlot)
+  local ai = car:GetAIComponent()
+  return not EntityID.IsDefined(info.childId) and ai and not ai:IsSeatReserved(slot)
+end
+
+local function passengerSlot(car, preferred)
+  local seats = TweakDBInterface.GetVehicleRecord(car:GetRecordID()):VehDataPackage():VehSeatSet()
+  for i=0,seats:GetVehSeatsCount()-1 do
+    local slot = seats:GetVehSeatsItem(i):SeatName()
+    if slot ~= VehicleComponent.GetDriverSlotName() and (not preferred or slot == CName.new(preferred)) and available(car, slot) then return slot end
+  end
+end
+
+local function lookedAt(player)
+  local car = Game.GetTargetingSystem():GetLookAtObject(player, false, false)
+  if car and car:IsVehicle() then return car end
+end
+
+function M.aim()
+  local ok, id = pcall(function()
+    local car = lookedAt(Game.GetPlayer())
+    return car and car:GetEntityID()
+  end)
+  if ok then return id end
+end
+
+-- Compare localized names and Cyrillic pronunciations of Latin model names.
+local letters = {}
+local sounds = {"a","b","v","g","d","e","zh","z","i","i","k","l","m","n","o","p","r","s","t","u","f","h","ts","ch","sh","sh","","y","","e","yu","ya"}
+local index = 0
+for letter in ("абвгдежзийклмнопрстуфхцчшщъыьэюя"):gmatch("..") do
+  index=index+1; letters[letter]=sounds[index]
+end
+index=0
+for letter in ("АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"):gmatch("..") do
+  index=index+1; letters[letter]=sounds[index]
+end
+letters["ё"], letters["Ё"] = "e","e"
+local function normalize(value)
+  local words = tostring(value or ""):gsub("[\208\209][\128-\191]",letters):lower():gsub("([a-z])%1","%1")
+  return " " .. words:gsub("[^a-z0-9]+"," ") .. " "
+end
+
+local function chooseCar(player, phrase, aimed, passenger)
+  local here, list, seen = player:GetWorldPosition(), {}, {}
+  local function add(car, shown)
+    if not car or not car:IsVehicle() then return end
+    local id = tostring(car:GetEntityID().hash)
+    if seen[id] then return end
+    local pos=car:GetWorldPosition()
+    local d=(pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2
+    if d>225 then return end
+    local named,name=pcall(function() return car:GetDisplayName() end)
+    local resolved,record=pcall(function() return TweakDBID.ToStringDEBUG(car:GetRecordID()) end)
+    name=named and name or ""
+    record=resolved and record or ""
+    local rank=shown and 2 or 1
+    local words=normalize(phrase)
+    for word in normalize(tostring(name).." "..tostring(record)):gmatch("[a-z0-9]+") do
+      if #word>=3 and words:find(" "..word.." ",1,true) then rank=3 end
+    end
+    if math.abs(car:GetCurrentSpeed())>1 then return end
+    if passenger then
+      if not passengerSlot(car) then return end
+    elseif not available(car,VehicleComponent.GetDriverSlotName()) then return end
+    seen[id]=true
+    list[#list+1]={car=car,d=d,rank=rank,name=name}
+  end
+  if aimed then pcall(add,Game.FindEntityByID(aimed),true) end
+  pcall(function() add(lookedAt(player),true) end)
+  local q=TargetSearchQuery.new()
+  q.testedSet,q.maxDistance,q.ignoreInstigator=TargetingSet.Complete,15,true
+  local _, parts=Game.GetTargetingSystem():GetTargetParts(player,q)
+  for _,part in ipairs(parts or {}) do
+    pcall(function() add(TS_TargetPartInfo.GetComponent(part):GetEntity(),false) end)
+  end
+  table.sort(list,function(a,b) if a.rank==b.rank then return a.d<b.d end return a.rank>b.rank end)
+  local best=list[1]
+  if best then
+    trace.write("ride.selected",({"nearest","aim","name"})[best.rank].." "..tostring(best.name))
+    return best.car
+  end
+end
+
+local function seatCommand(car, slot, kind)
+  local data = NewObject("gameMountEventData")
+  if not data then trace.write("ride.createFailed","gameMountEventData"); return end
+  data.mountParentEntityId, data.slotName = car:GetEntityID(), slot
+  data.isInstant, data.ignoreHLS = false, true
+  local cmd = NewObject(kind)
+  if not cmd then trace.write("ride.createFailed",kind); return end
+  cmd.mountData = data
+  return cmd
+end
+
+local function vehicleDistance(actor, car)
+  local p, v = actor:GetWorldPosition(), car:GetWorldPosition()
+  return math.sqrt((p.x-v.x)^2 + (p.y-v.y)^2 + (p.z-v.z)^2)
+end
+
+local function mountPassenger(actor, car, slot, companionOccupant, companionSeat)
+  if not slot or not available(car,slot) or math.abs(car:GetCurrentSpeed()) > 1 or vehicleDistance(actor,car)>6 then return false end
+  local facility = Game.GetMountingFacility()
+  local info = facility:GetMountingInfoSingleWithObjects(actor)
+  if EntityID.IsDefined(info.parentId) then return false end
+  if companionOccupant then
+    -- The regular mount path marks even a neutral driver as non-friendly.
+    -- Only substitute the companion; let the game handle any other occupants.
+    local occupants = facility:GetMountingInfoMultipleWithIds(EntityID.new(),car:GetEntityID())
+    local found = false
+    for _, occupant in ipairs(occupants) do
+      if EntityID.IsDefined(occupant.childId) then
+        if occupant.childId.hash == companionOccupant:GetEntityID().hash then
+          found = occupant.slotId.id == companionSeat
+        else
+          local other = Game.FindEntityByID(occupant.childId)
+          if not other or GameObject.GetAttitudeTowards(actor,other) ~= EAIAttitude.AIA_Friendly then return false end
+        end
+      end
+    end
+    if not found then return false end
+  end
+  local request = NewObject("gamemountingMountingRequest")
+  local data, options = NewObject("gameMountEventData"), NewObject("gameMountEventOptions")
+  if not request or not data or not options then return false end
+  local seat = MountingSlotId.new()
+  seat.id = slot
+  info.childId, info.parentId, info.slotId = actor:GetEntityID(),car:GetEntityID(),seat
+  data.slotName, data.mountParentEntityId = slot,info.parentId
+  -- The player uses a door interaction. A stalled NPC can still be metres away.
+  data.isInstant = companionOccupant == nil
+  options.occupiedByNonFriendly = false
+  data.mountEventOptions = options
+  request.lowLevelMountingInfo, request.mountData = info, data
+  request.preservePositionAfterMounting = companionOccupant ~= nil
+  facility:Mount(request)
+  return true
+end
+
+function M.playerAction(s, preferred)
+  if not s or not s.ride or s.dialogue then return "Дождись посадки спутника." end
+  local r, player = s.ride, Game.GetPlayer()
+  local car = Game.FindEntityByID(r.id)
+  if not car or not same(mounted(s.npc),car) then return "Дождись посадки спутника." end
+  if require("interactions").questReason(s.npc,true) then return "Дождись окончания игровой сцены." end
+  if r.playerRequestAge then return "Посадка уже запрошена." end
+  local slot
+  if not preferred and not r.asDriver then slot = VehicleComponent.GetDriverSlotName()
+  else slot = passengerSlot(car,preferred) end
+  if not mountPassenger(player,car,slot,s.npc,r.slot) then return "Подойди к остановившейся машине и выбери свободное место." end
+  r.playerRequestAge=0
+  trace.write("ride.playerBoard",tostring(slot))
+  return slot == VehicleComponent.GetDriverSlotName() and "Сажусь за руль." or "Запрошена посадка пассажиром."
+end
+
+-- Use the native passenger-door choice. Its mount record supplies the seat
+-- to the game's regular interaction handler, including when facing the driver.
+function M.installDoorChoice(getSession)
+  local function regularPassenger(s, parent, child, slot)
+    local player = Game.GetPlayer()
+    if child.hash ~= player:GetEntityID().hash or slot == s.ride.slot
+        or parent.hash ~= s.ride.id.hash or s.dialogue then return false end
+    local car = Game.FindEntityByID(parent)
+    if not car or require("interactions").questReason(s.npc,true) then return false end
+    return mountPassenger(player,car,slot,s.npc,s.ride.slot)
+  end
+  local installed,why = pcall(Override,"gamevehicleVehicleMountableComponent","MountEntityToSlot",function(component,parent,child,slot,kind,original)
+    local s=getSession()
+    if s and s.ride and s.ride.seated and kind == MountType.Regular then
+      local ok,handled=pcall(regularPassenger,s,parent,child,slot)
+      if ok and handled then
+        trace.write(slot == VehicleComponent.GetDriverSlotName() and "ride.friendlyDriver" or "ride.friendlyPassenger",tostring(slot))
+        return
+      end
+      if not ok then trace.write("ride.mountError",tostring(handled)) end
+    end
+    return original(parent,child,slot,kind)
+  end)
+  if not installed then trace.write("ride.mountError",tostring(why)) end
+  local function replace(ps, interaction, context, s)
+    local car = ps:GetOwnerEntity()
+    if not car or car:GetEntityID().hash ~= s.ride.id.hash then return false end
+    local layer = context.interactionLayerTag
+    local door = tostring(layer):match("seat_[%w_]+")
+    if not door or s.dialogue or math.abs(car:GetCurrentSpeed()) > 1 then return false end
+    local player = Game.GetPlayer()
+    if not same(context.processInitiatorObject,player) or player:GetMountedVehicle()
+        or not same(mounted(s.npc),car) or require("interactions").questReason(s.npc,true) then return false end
+    local driverSlot = VehicleComponent.GetDriverSlotName()
+    local seat
+    if not s.ride.asDriver and (layer == driverSlot or layer == s.ride.slot) then
+      if not available(car,driverSlot) then return false end
+      seat = driverSlot
+    else
+      seat = passengerSlot(car,door) or passengerSlot(car)
+    end
+    if not seat then return false end
+    local name = tostring(seat):match("seat_[%w_]+")
+    if not name then return false end
+    local action = ps:ActionVehicleDoorInteraction(name,true,false)
+    action:SetExecutor(player)
+    local choice = action:GetInteractionChoice()
+    local record = InteractionChoiceMetaData.GetTweakData(choice.choiceMetaData)
+    if not record or record:Tag() ~= CName.new("mount") or record:VehicleMountSlot() ~= seat then return false end
+    choice.caption = seat == driverSlot and "Сесть за руль" or "Сесть пассажиром"
+    interaction:SetChoices({choice},layer)
+    if s.ride.lastDoor ~= name then trace.write("ride.doorChoice",name); s.ride.lastDoor=name end
+    return true
+  end
+  local ok,err = pcall(Override,"VehicleComponentPS","PushActionsToInteractionComponent",function(ps,interaction,choices,context,original)
+    local s=getSession()
+    if s and s.ride and s.ride.seated then
+      local read,changed=pcall(replace,ps,interaction,context,s)
+      if read and changed then return end
+      if not read and s.ride.doorError~=tostring(changed) then
+        s.ride.doorError=tostring(changed); trace.write("ride.doorError",tostring(changed))
+      end
+    end
+    return original(interaction,choices,context)
+  end)
+  if not ok then trace.write("ride.doorError",tostring(err)) end
+end
+
+local function requestExit(npc, car, instant)
+  local facility = Game.GetMountingFacility()
+  local info = facility:GetMountingInfoSingleWithObjects(npc)
+  if not EntityID.IsDefined(info.parentId) or info.parentId.hash ~= car:GetEntityID().hash then return false end
+  local req = NewObject("gamemountingUnmountingRequest")
+  local data, options = NewObject("gameMountEventData"), NewObject("gameMountEventOptions")
+  if not req or not data or not options then return false end
+  data.slotName, data.mountParentEntityId, data.isInstant = info.slotId.id, info.parentId, instant
+  data.mountEventOptions = options
+  req.lowLevelMountingInfo, req.mountData = info, data
+  facility:Unmount(req)
+  trace.write("ride.nativeExit",instant and "instant recovery" or "animated")
+  return true
+end
+
+local function cancelCommand(ai, cmd)
+  if not cmd or not ai then return end
+  local state = ai:GetCommandState(cmd)
+  if state == AICommandState.Executing then ai:StopExecutingCommand(cmd, false)
+  elseif state == AICommandState.Enqueued then ai:CancelCommand(cmd) end
+end
+
+function M.cancel(s)
+  local r = s.ride
+  if not r then return end
+  s.ride = nil
+  local ok, err = pcall(function()
+    cancelCommand(s.ai, r.seatCommand)
+    cancelCommand(s.ai, r.exitCommand)
+    local car = Game.FindEntityByID(r.id)
+    if not car then return end
+    if r.driveCommand then cancelCommand(car:GetAIComponent(), r.driveCommand) end
+    if same(mounted(s.npc), car) and not r.exiting then
+      requestExit(s.npc,car,false)
+    end
+  end)
+  if not ok then trace.write("ride.cancelError", tostring(err)) end
+end
+
+local function board(s, car, slot, destination, stop)
+  local cmd = seatCommand(car,slot,"AIMountCommand")
+  if not cmd then return false end
+  stop(s)
+  s.ride = {id=car:GetEntityID(), slot=slot, destination=destination, age=0}
+  local r = s.ride
+  if s.ai:SendCommand(cmd) then r.seatCommand = cmd end
+  trace.write("ride.board", tostring(slot) .. " accepted=" .. tostring(r.seatCommand ~= nil))
+  if not r.seatCommand then s.ride=nil end
+  return r.seatCommand ~= nil
+end
+
+local function marker()
+    local map = Game.GetMappinSystem()
+    local pin = map:GetMappin(map:GetManuallyTrackedMappinID())
+    if pin and pin:GetVariant() == gamedataMappinVariant.CustomPositionVariant then
+      local p = pin:GetWorldPosition()
+      return Vector3.new(p.x,p.y,p.z)
+    end
+end
+
+function M.drive(s, player, stop, phrase, aimed, passenger)
+  if s.ride then
+    if not passenger and s.ride.asDriver and not s.ride.destination then
+      s.ride.destination=marker()
+      return s.ride.destination and "Вижу метку. Поедем, когда ты будешь в машине." or "Жду метку на карте."
+    end
+    return "Мы уже начали посадку или поездку."
+  end
+  if s.mode ~= "follow" and s.mode ~= "wait" then return "Сначала дождись меня." end
+  local car = player:GetMountedVehicle()
+  if car and driver(player) and not passenger then return "Освободи водительское место и попроси ещё раз." end
+  car = car or chooseCar(player, phrase, aimed, passenger)
+  if not car or not car:IsVehicle() then return "В пределах 15 метров не вижу стоящей машины со свободным местом водителя." end
+  local pos, here = car:GetWorldPosition(), player:GetWorldPosition()
+  if (pos.x-here.x)^2 + (pos.y-here.y)^2 + (pos.z-here.z)^2 > 225 then return "Подойди ближе к машине." end
+  if math.abs(car:GetCurrentSpeed()) > 1 then return "Сначала останови машину." end
+  local slot = VehicleComponent.GetDriverSlotName()
+  if passenger then
+    slot = passengerSlot(car)
+    if not slot then return "Нет свободного пассажирского места." end
+  end
+  if not available(car,slot) then
+    return "Место водителя недоступно."
+  end
+  local destination
+  if not passenger then destination = marker() end
+  s.mode = "follow"
+  if not board(s, car, slot, destination, stop) then
+    return "Игра отклонила посадку за руль."
+  end
+  if passenger then
+    s.ride.waitForPlayer = true
+    return "Сажусь на пассажирское место."
+  end
+  s.ride.asDriver = true
+  if not destination then return "Сажусь за руль. Поставь метку и скажи, когда ехать." end
+  return "Сажусь за руль. Поедем, когда ты будешь в машине."
+end
+
+local function update(s, player, seconds, stop)
+  local car = player:GetMountedVehicle()
+  local r = s.ride
+  if not r then
+    if not car then s.boardAttempt = nil; return end
+    if s.boardAttempt == car:GetEntityID().hash or not driver(player) or mounted(s.npc) then return end
+    if math.abs(car:GetCurrentSpeed()) > 1 then return end
+    local slot = passengerSlot(car)
+    if not slot then return end
+    s.boardAttempt = car:GetEntityID().hash
+    if board(s, car, slot, nil, stop) then return true end
+    return false, true
+  end
+  r.age = r.age + seconds
+  local vehicle = Game.FindEntityByID(r.id)
+  if not vehicle then M.cancel(s); return false, true end
+  local together = same(car, vehicle)
+  local info = Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
+  local seated = EntityID.IsDefined(info.parentId) and info.parentId.hash==r.id.hash and info.slotId.id==r.slot
+  if r.playerRequestAge then
+    r.playerRequestAge=r.playerRequestAge+seconds
+    if together or r.playerRequestAge>=6 then r.playerRequestAge=nil end
+  end
+  if together then r.playerBoarded = true end
+  if r.exiting or ((r.playerBoarded or (not r.asDriver and not r.waitForPlayer)) and not together) then
+    if not seated then
+      if r.exiting then
+        local vehiclePose=s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle
+        if vehiclePose or r.age<1.5 then
+          if vehiclePose and not r.poseLogged then
+            trace.write("ride.exitPending","seat free, vehicle pose"); r.poseLogged=true
+          end
+          if vehiclePose and r.age>=8 and not r.poseRecovery then
+            r.poseRecovery=true
+            local ws=Game.GetWorkspotSystem()
+            if ws:IsActorInWorkspot(s.npc) then ws:StopNpcInWorkspot(s.npc) end
+          end
+          if r.age>=20 then
+            trace.write("ride.exitFailed","seat free, vehicle pose still active")
+            return false,false,"Движок не завершил выход из машины. Сопровождение приостановлено."
+          end
+          return true
+        end
+        trace.write("ride.exitConfirmed",tostring(r.id.hash).." seat free, vehicle pose cleared")
+      end
+      M.cancel(s); return false, true
+    end
+    if not r.exiting then
+      cancelCommand(vehicle:GetAIComponent(), r.driveCommand)
+      r.driveCommand = nil
+      local cmd=seatCommand(vehicle,r.slot,"AIUnmountCommand")
+      if cmd and s.ai:SendCommand(cmd) then r.exitCommand=cmd end
+      r.exiting = r.exitCommand~=nil or requestExit(s.npc,vehicle,false)
+      trace.write("ride.exit",r.exitCommand and "AIUnmountCommand accepted" or "facility")
+      r.age = 0
+      if not r.exiting then M.cancel(s); return false, true end
+    elseif r.age > 8 and not r.exitRecovery and math.abs(vehicle:GetCurrentSpeed()) <= 1 then
+      r.exitRecovery = true
+      cancelCommand(s.ai,r.exitCommand)
+      r.exitCommand=nil
+      requestExit(s.npc,vehicle,false)
+    elseif r.age>15 and r.exitRecovery and not r.instantExit and math.abs(vehicle:GetCurrentSpeed())<=1 then
+      r.instantExit=true
+      requestExit(s.npc,vehicle,true)
+    elseif r.instantExit and r.age>22 then
+      trace.write("ride.exitFailed","seat still occupied")
+      return false,false,"Спутник остался в кресле. Сопровождение приостановлено."
+    end
+    return true
+  end
+  if not seated then
+    local gap=vehicleDistance(s.npc,vehicle)
+    local speed=math.abs(vehicle:GetCurrentSpeed())
+    local state=r.seatCommand and tostring(s.ai:GetCommandState(r.seatCommand)) or "none"
+    local details=string.format("slot=%s distance=%.1fm speed=%.1f state=%s",tostring(r.slot),gap,speed,state)
+    if state~=r.lastBoardState then trace.write("ride.boardState",details); r.lastBoardState=state end
+    if not r.seated and not EntityID.IsDefined(info.parentId) and not r.directTried and r.age>=8 and speed<=1 then
+      if gap>6 and not r.approach then
+        local cmd=NewObject("AIFollowTargetCommand")
+        if cmd then
+          cancelCommand(s.ai,r.seatCommand)
+          cmd.target,cmd.desiredDistance,cmd.tolerance=vehicle,2.5,0.8
+          cmd.movementType,cmd.teleport,cmd.stopWhenDestinationReached=moveMovementType.Walk,false,true
+          r.approach=true
+          r.seatCommand=nil
+          if s.ai:SendCommand(cmd) then r.seatCommand=cmd end
+          trace.write("ride.approach",details.." accepted="..tostring(r.seatCommand~=nil))
+        end
+      elseif gap<=6 then
+        r.directTried=true
+        cancelCommand(s.ai,r.seatCommand)
+        r.seatCommand=nil
+        vehicle:GetAIComponent():ReleaseSeatReservedBy(s.entityID)
+        local slot = r.slot
+        if not r.asDriver and not available(vehicle,slot) then slot=passengerSlot(vehicle) end
+        if slot and mountPassenger(s.npc,vehicle,slot) then
+          r.slot,r.confirmUntil=slot,r.age+6
+        end
+        trace.write("ride.mountFallback",details.." requested="..tostring(r.confirmUntil~=nil))
+      end
+    end
+    if r.seated or EntityID.IsDefined(info.parentId) or (not r.seatCommand and not r.confirmUntil)
+        or r.age > (r.confirmUntil or (r.approach and 28 or 15)) then
+      trace.write("ride.boardEnded","seated=false age="..tostring(r.age).." "..details)
+      M.cancel(s)
+      return false, true
+    end
+    return true
+  end
+  if not r.seated then
+    r.seated, r.seatCommand, r.age = true, nil, 0
+    trace.write("ride.seated", tostring(r.slot))
+  end
+  if (r.asDriver or r.waitForPlayer) and not together and r.age > 60 then M.cancel(s); return false, true end
+  if r.asDriver and together then
+    local pin=marker()
+    local old=r.destination
+    if pin and (not old or (pin.x-old.x)^2+(pin.y-old.y)^2+(pin.z-old.z)^2>1) then
+      if r.driveCommand then
+        if not r.routeStopping then
+          cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
+          r.routeStopping=true
+        end
+        local state=vehicle:GetAIComponent():GetCommandState(r.driveCommand)
+        if state==AICommandState.Executing or state==AICommandState.Enqueued then return true end
+      end
+      r.destination,r.driveCommand,r.routeEnded,r.routeStopping=pin,nil,nil,nil
+      trace.write("ride.waypoint",string.format("%.1f %.1f %.1f",pin.x,pin.y,pin.z))
+    end
+  end
+  if r.destination and together and not r.driveCommand and not r.routeEnded then
+    if not driver(s.npc) then M.cancel(s); return false, true end
+    local cmd = NewObject("AIVehicleDriveToPointAutonomousCommand")
+    cmd.targetPosition, cmd.minimumDistanceToTarget = r.destination, 6
+    cmd.maxSpeed, cmd.driveDownTheRoadIndefinitely = 12, false
+    if not vehicle:GetAIComponent():SendCommand(cmd) then
+      trace.write("ride.routeRejected", tostring(r.id.hash))
+      r.routeEnded=true
+      return true
+    end
+    r.driveCommand = cmd
+    trace.write("ride.route", tostring(r.id.hash))
+  elseif r.driveCommand and not r.routeEnded then
+    local state = vehicle:GetAIComponent():GetCommandState(r.driveCommand)
+    if state == AICommandState.Success or state == AICommandState.Failure or state == AICommandState.Interrupted or state == AICommandState.Cancelled then
+      r.routeEnded = true
+      trace.write("ride.routeEnd", tostring(state))
+    end
+  end
+  return true
+end
+
+function M.update(s, player, seconds, stop)
+  if not player.GetMountedVehicle then return end
+  local ok, busy, ended, failure = pcall(update,s,player,seconds,stop)
+  if ok then return busy, ended, failure end
+  if s.rideError ~= tostring(busy) then trace.write("ride.error", tostring(busy)); s.rideError = tostring(busy) end
+  if s.ride then M.cancel(s); return false, true end
+end
+return M

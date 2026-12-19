@@ -1,0 +1,4 @@
+@echo off
+cd /d "%~dp0"
+powershell -NoProfile -Command "$game=(Get-Item '.').Parent.Parent.Parent.Parent.Parent.Parent.FullName; $exe=Join-Path $game 'bin/x64/Cyberpunk2077.exe'; if(Test-Path $exe){'Cyberpunk '+(Get-Item $exe).VersionInfo.ProductVersion}; foreach($p in 'bin/x64/winmm.dll','red4ext/RED4ext.dll','red4ext/plugins/Codeware/Codeware.dll','red4ext/plugins/Codeware/Scripts/Codeware.Localization.reds','r6/scripts/Audioware/Ext.reds'){if(Test-Path (Join-Path $game $p)){ 'OK       '+$p }else{ 'MISSING  '+$p }}; $d=Join-Path $game 'red4ext/logs'; $log=Get-ChildItem -LiteralPath $d -Filter 'red4ext*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if($log){$log.FullName; Get-Content -LiteralPath $log.FullName | Select-String -Pattern 'codeware|audioware|error|failed|unsupported' | Select-Object -Last 20}else{'No RED4ext loader log found'}"
+pause
