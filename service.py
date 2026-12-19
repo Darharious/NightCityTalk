@@ -95,6 +95,17 @@ def voice_profile(db, campaign, npc, gender):
     return model, voice, role, speed
 
 
+def delivery_profile(profile, activity):
+    model, voice, role, speed = profile
+    match = re.search(r"(?:^|, )Подача реплики: ([^,]+)", activity or "")
+    mood = match[1] if match else "спокойно"
+    pace = {"боевое напряжение": 1.16, "испуг": 1.22, "сдача": 0.88,
+            "ослабленно": 0.82, "настороженно": 1.07}.get(mood, 1)
+    if model == "livetts" and voice == "denis" and mood == "боевое напряжение":
+        role = "formal"
+    return mood, (model, voice, role, round(speed * pace, 3))
+
+
 def post(url, data, key, content_type):
     request = urllib.request.Request(url, data=data, headers={
         "Authorization": "Api-Key " + key, "Content-Type": content_type})
@@ -168,6 +179,11 @@ class Alice:
                   "drop — положить или бросить оружие. truce — прекратить бой, сдаться или договориться о перемирии. "
                   "pickup — просьба спутнику взять лежащий рядом предмет в свой инвентарь. give_item — отдать свой предмет игроку. attack_target — явная просьба спутнику атаковать указанного третьего персонажа прямо сейчас. Помочь против третьих лиц — не fight. Не считай угрозу в условной части просьбы вызовом на бой.")
         rules += " drive — просьба спутнику сесть за руль машины или ехать к метке на карте, в том числе когда модель машины названа разговорно. passenger — просьба сесть пассажиром или просто сесть в машину без просьбы вести."
+        rules += (" Для fight и attack_target заполни combat_scope: duel_now для прямого вызова драться "
+                  "с игроком сейчас или third_party_now для прямой просьбы атаковать третье лицо сейчас. "
+                  "Для остальных реплик поле не нужно. «Не хочешь пойти со мной снять с одного чижика скальп?» — "
+                  "follow, если зовут идти сейчас, либо обсуждение none. «Он просил напасть», «Ты бы напал?», "
+                  "«Я не предлагаю тебе нападать» — none. Упоминание боя не даёт приказа.")
         ground = re.findall(r"(?:подбор #\d+|На земле): [^()\n]+\([^()\n]*\)", activity)
         if "доступно truce" in activity:
             rules += (" Бой уже идёт. Ультиматум с возможностью отойти, сдаться или прекратить огонь — truce. "
@@ -225,6 +241,12 @@ class Alice:
             if action == "wallet" and not re.search(r"у (?:тебя|вас)|тво[ийёя]|ваш|сколько.{0,18}(?:денег|евро|эдди)|баланс|кошел", text):
                 return "none"
             if action == "pay" and not re.search(r"\b(?:дай(?:те)?|дашь|дадите|давай(?:те)?\s+(?:мне|денег|деньги|налич|\d)|одолж\w*|поделись|поделитесь|плати(?:те)?|заплати(?:те)?|сбрось|скинь(?:те)?|гони|отда(?:й|йте|вай)|переда(?:й|йте)|выдай|верни(?:те)?)\b",text) and not transfer:
+                return "none"
+        if action in ("attack_target", "fight"):
+            expected = "duel_now" if action == "fight" else "third_party_now"
+            if result.get("combat_scope") != expected or re.search(
+                    r"\bне (?:предлагаю|прошу|приказываю) (?:тебе |вам )?(?:напада|дра|атакова)|"
+                    r"\bне хочешь (?:пойти|сходить)\b", text):
                 return "none"
         if action == "fight" and re.search(r"научи|покажи.{0,18}при[её]м|не прошу.{0,26}драться",text):
             return "none"
@@ -319,6 +341,10 @@ class Alice:
                      "follow_pending": "собираешься в путь"}.get(mode, "не сопровождаешь собеседника")
         system += (f" Сейчас ты {situation}. Сам решай, что ответить, исходя из характера и обстановки. "
                    "Говори с человеком обычным языком. Не требуй от него особой формулировки. "
+                   "При ответе учитывай подачу реплики и текущую боевую цель игры. В бою говори коротко "
+                   "и напряжённо, при панике — сбивчиво, после сдачи — сдержанно. Бой собеседника и прежние "
+                   "попадания сами по себе не делают его твоим противником. Близость без отметки видимости "
+                   "не доказывает, что ты видишь объект. "
                    "Не утверждай, что прикрываешь собеседника или стреляешь, без подтверждения в наблюдении. "
                    "Обещай подобрать вещь только при действии pickup и решении взять конкретный доступный предмет. "
                    "В memory сохраняй факты, не утверждай, что запрошенное действие выполнено.")
@@ -778,6 +804,8 @@ def process_one(db, provider):
     stage = "профиль голоса"
     try:
         profile = voice_profile(db, row["campaign"], row["npc"], gender)
+        mood, profile = delivery_profile(profile, activity)
+        trace("tts.delivery", mood=mood, voice=profile[1], role=profile[2], speed=profile[3])
         stage = "синтез " + profile[1]
         speech = provider.speak(row["npc"], answer, ident, profile)
         if not isinstance(provider, Demo):

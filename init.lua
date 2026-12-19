@@ -443,6 +443,7 @@ local function restoreCompanion(dt)
     trace.write("companion.restored", row.actor .. " wanted=" .. row.mode .. " actual=" .. companion.mode(npc))
   end
 end
+local TALK_RADIUS = 30
 local function snapshot(item, aim, aimedDrop)
   local npc, facts = item.entity, {}
   local function name(value)
@@ -556,6 +557,31 @@ local function snapshot(item, aim, aimedDrop)
   local reactions = {Flee="убегает", Panic="паникует", Surrender="сдаётся"}
   if reaction and reaction ~= "Ignore" then facts[#facts+1] = "Реакция: " .. (reactions[reaction] or reaction) end
   if state == "Fear" then facts[#facts+1] = "Испуган" end
+  local delivery = "спокойно"
+  if down then
+    delivery = "ослабленно"
+  elseif reaction == "Surrender" or interactions.hasTruce(npc) then
+    delivery = "сдача"
+  elseif state == "Combat" then
+    local target = read(function()
+      local value = npc:GetAIControllerComponent():GetBehaviorArgument("CombatTarget")
+      return (read(function() return value:GetEntityID() end) or FromVariant(value):GetEntityID())
+    end)
+    if not target then
+      target = read(function()
+        local ok, threat = npc:GetTargetTrackerComponent():GetTopHostileThreat(false)
+        if ok then return threat.entity:GetEntityID() end
+      end)
+    end
+    local opponent = "противник пока неизвестен"
+    if target then
+      opponent = target.hash == Game.GetPlayer():GetEntityID().hash and "твой противник — собеседник" or "твоя текущая цель — другой участник"
+    end
+    facts[#facts+1] = "Ты сейчас в бою: " .. opponent
+    delivery = "боевое напряжение"
+  elseif state == "Fear" or reaction == "Panic" or reaction == "Flee" then
+    delivery = "испуг"
+  end
   local stance = enum(read(function() return npc:GetStanceStateFromBlackboard() end))
   if stance and not down then facts[#facts+1] = stance == "Crouch" and "Пригнулся" or ("Поза: " .. stance) end
   local function itemLabel(id)
@@ -592,7 +618,7 @@ local function snapshot(item, aim, aimedDrop)
     if listed[key] then return end
     local a,b = npc:GetWorldPosition(),drop:GetWorldPosition()
     local d = math.sqrt((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)
-    if d > 10 then return end
+    if d > TALK_RADIUS then return end
     local function add(itemId, objectId, bag)
       local kind = enum(read(function() return RPGManager.GetItemType(itemId) end))
       local title = itemLabel(itemId) or kind or "Предмет"
@@ -627,11 +653,12 @@ local function snapshot(item, aim, aimedDrop)
     seen[id] = true
     local pos = obj:GetWorldPosition()
     local d = math.sqrt((pos.x-origin.x)^2+(pos.y-origin.y)^2+(pos.z-origin.z)^2)
-    if d > 10 then return end
+    if d > TALK_RADIUS then return end
     local title = obj:IsNPC() and describe(obj).name or obj:GetDisplayName()
     if type(title) == "string" and title ~= "" and not title:match("^LocKey") then
+      local silent, down, state
       if obj:IsNPC() then
-        local silent, down, state = condition(obj)
+        silent, down, state = condition(obj)
         local observed = silent or down or (state == "Combat" and "в боевом режиме")
         if observed then title = title .. " — " .. observed end
         local affiliation = read(function() return obj:GetAffiliation() end)
@@ -644,7 +671,10 @@ local function snapshot(item, aim, aimedDrop)
       end
       if obj:IsNPC() then
         local visible = read(function() return Game.GetTargetingSystem():IsVisibleTarget(npc,obj) end)
-        if visible then title = title .. " (в поле зрения)" end
+        if visible then
+          title = title .. " (в поле зрения)"
+          if delivery == "спокойно" and state == "Combat" and not silent and not down then delivery = "настороженно" end
+        end
         if read(function() return Game.GetSceneSystem():GetScriptInterface():AreEntitiesInDialogue(npc:GetEntityID(),obj:GetEntityID()) end) then
           observedActions[#observedActions+1] = "разговариваешь с " .. describe(obj).name
           title = title .. " (разговариваешь с этим персонажем)"
@@ -660,7 +690,7 @@ local function snapshot(item, aim, aimedDrop)
   end
   read(function()
     local query = TargetSearchQuery.new()
-    query.testedSet, query.maxDistance, query.ignoreInstigator = TargetingSet.Complete, 10, true
+    query.testedSet, query.maxDistance, query.ignoreInstigator = TargetingSet.Complete, TALK_RADIUS, true
     local _, parts = Game.GetTargetingSystem():GetTargetParts(npc, query)
     for _, part in ipairs(parts or {}) do
       read(function() observeObject(TS_TargetPartInfo.GetComponent(part):GetEntity()) end)
@@ -669,6 +699,7 @@ local function snapshot(item, aim, aimedDrop)
   for key, id in pairs(attachedIds) do
     if not seen[key] then read(function() observeObject(Game.FindEntityByID(id)) end) end
   end
+  facts[#facts+1] = "Подача реплики: " .. delivery
   table.sort(nearby, function(a,b) return a.d < b.d end)
   if fallenAllies > 0 then facts[#facts+1] = "Дружественных персонажей рядом мертвыми или выведенными из боя обнаружено: " .. fallenAllies end
   for i=1,math.min(4,#nearby) do facts[#facts+1] = string.format("Рядом: %s (%.0f м)",nearby[i].title,nearby[i].d) end
@@ -738,8 +769,9 @@ local function snapshot(item, aim, aimedDrop)
     return a.key < b.key
   end)
   item.drops = {}
-  if #drops == 0 then facts[#facts+1] = "Лежащие предметы в пределах 10 м не обнаружены" end
-  for _, drop in ipairs(drops) do
+  if #drops == 0 then facts[#facts+1] = "Лежащие предметы в пределах 30 м не обнаружены" end
+  for i = 1, math.min(12, #drops) do
+    local drop = drops[i]
     local prefix = "На земле"
     if not down and (mode == "follow" or mode == "wait") and drop.distance <= 3 then
       item.drops[#item.drops+1] = drop
@@ -917,7 +949,7 @@ local function address(phrase, aim, voice)
     if not npc or not npc:IsNPC() then return end
     if proxy.sourceOfActiveCopy(npc:GetEntityID()) then return end
     local pos = npc:GetWorldPosition()
-    if (pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2 > 225 then return end
+    if (pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2 > TALK_RADIUS^2 then return end
     local hash = key(npc:GetEntityID())
     if candidates[hash] then return end
     local item = describe(npc)
@@ -948,7 +980,7 @@ local function address(phrase, aim, voice)
   pcall(function() consider(ts:GetLookAtObject(player,false,false)) end)
   pcall(function()
     local query = TargetSearchQuery.new()
-    query.testedSet, query.maxDistance, query.ignoreInstigator = TargetingSet.Complete, 15, true
+    query.testedSet, query.maxDistance, query.ignoreInstigator = TargetingSet.Complete, TALK_RADIUS, true
     local _, parts = ts:GetTargetParts(player, query)
     for _, part in ipairs(parts or {}) do
       pcall(function() consider(TS_TargetPartInfo.GetComponent(part):GetEntity()) end)
@@ -970,7 +1002,7 @@ local function address(phrase, aim, voice)
     local names = {}
     for name in pairs(nearby) do names[#names+1] = name end
     table.sort(names)
-    local hint = #names > 0 and ("Рядом: " .. table.concat(names, ", ", 1, math.min(5, #names))) or "В радиусе 15 м персонажи не найдены."
+    local hint = #names > 0 and ("Рядом: " .. table.concat(names, ", ", 1, math.min(5, #names))) or "В радиусе 30 м персонажи не найдены."
     return nil, "Не удалось определить собеседника. " .. hint .. " Наведись на NPC перед записью или назови его по имени."
   end
   if next(matches, first) then return nil, "Подходят несколько персонажей. Уточните полное имя." end
@@ -1045,7 +1077,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
   end
   if preview then
     local here, pos = Game.GetPlayer():GetWorldPosition(), preview:GetWorldPosition()
-    if (pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2 <= 225 then
+    if (pos.x-here.x)^2+(pos.y-here.y)^2+(pos.z-here.z)^2 <= TALK_RADIUS^2 then
       speechGate.hold(preview)
       previewActors.target = preview
     end
@@ -1061,7 +1093,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.74 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.75 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)

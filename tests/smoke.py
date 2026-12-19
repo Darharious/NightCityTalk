@@ -363,7 +363,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert route("Лутала, привет", None)[1] == "error"
         g.withTwin = False
         assert route("Лутало Зване, привет", None) == lutalo
-        g.residentDistance = 16
+        g.residentDistance = 30
+        assert route("Пойдём", None) == lutalo
+        g.residentDistance = 31
         assert route("Пойдём", None)[1] == "error"
         g.lookingAway = False
         with patch.object(cloud, "speak", side_effect=RuntimeError()):
@@ -443,7 +445,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             assert messages[-1]["content"] == phrase
             if json.loads(data)["temperature"] == 0:
                 assert len(messages) == 2
-                content = {"action": action, "quote": phrase}
+                content = {"action": action, "quote": phrase, "combat_scope": "duel_now" if action == "fight" else "third_party_now"}
             else:
                 content = {"consent": True, "reply": "Слушаю.", "memory": "Ви обратился к Вику.", "action": "follow"}
                 content.update(decision=decision, amount=amount)
@@ -649,7 +651,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
       local targeting=Game.GetTargetingSystem()
       targeting.GetTargetParts=function(_,owner,query)
         if owner~=actor then return true,{} end
-        assert(query.maxDistance==10)
+        assert(query.maxDistance==30)
         return true,{{GetEntity=function() return knownMisty end}}
       end
       Game.GetTargetingSystem=function() return targeting end
@@ -659,6 +661,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     context = db.execute("SELECT npc_gender,npc_activity FROM turns ORDER BY id DESC LIMIT 1").fetchone()
     assert "test_boxing_idle" in context[1]
     assert all(fact in context[1] for fact in ("Пригнулся","Испуган","Куртка","Пистолет","Рядом: Misty"))
+    base = ("livetts", "denis", "casual", 1.0)
+    assert service.delivery_profile(base, context[1]) == ("испуг", ("livetts", "denis", "casual", 1.22))
+    assert service.delivery_profile(base, "Подача реплики: боевое напряжение")[1] == ("livetts", "denis", "formal", 1.16)
+    assert service.delivery_profile(base, "Подача реплики: спокойно")[1] == base
     assert context[0] == "Female" and "Sitting" in context[1]
     with patch.object(cloud, "complete", side_effect=[{"action":"none"}, {"reply":"Сижу.","memory":"Ви заходил."}]) as llm:
         cloud.reply("npc:7:Торговец", "Что делаешь?", [], "inactive", *context)
@@ -713,6 +719,22 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert all(x in system for x in ("Говори отрывисто и жёстко","Northside","Группировки на карте района: Maelstrom",
                                          "Из игровой базы о группировке: Описание из журнала.","Манера общения:","Испуган"))
     lua.execute("restoreGang()")
+    lua.execute("""
+      savedHighState = actor.GetHighLevelStateFromBlackboard
+      savedTracker = actor.GetTargetTrackerComponent
+      actor.GetHighLevelStateFromBlackboard = function() return "Combat" end
+      actor.GetTargetTrackerComponent = function() return {GetTopHostileThreat=function()
+        return mockThreat ~= nil, {entity=mockThreat} end} end
+    """)
+    for target, expected in [("Game.GetPlayer()", "твой противник — собеседник"),
+                             ("knownMisty", "твоя текущая цель — другой участник"),
+                             ("nil", "противник пока неизвестен")]:
+        lua.execute("mockThreat = " + target)
+        command("Что происходит?", "none", expect_action=False)
+        activity = db.execute("SELECT npc_activity FROM turns ORDER BY id DESC LIMIT 1").fetchone()[0]
+        assert "Ты сейчас в бою: " + expected in activity and "Подача реплики: боевое напряжение" in activity
+    lua.execute("actor.GetHighLevelStateFromBlackboard=savedHighState; actor.GetTargetTrackerComponent=savedTracker")
+
     for gender in ("Female","Male"):
         profile = service.voice_profile(db,"voice-test","npc:7:Торговец",gender)
         assert (profile[1],profile[2]) in service.LIVE_VOICES[gender]
@@ -1025,9 +1047,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
       fighting=false; victim=nil
     """)
     command("Возвращайся", "home")
+    for phrase in ("Не хочешь пойти с одного чижика скальп снять?", "Я не предлагаю тебе нападать"):
+        with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":phrase,"combat_scope":"third_party_now"}):
+            assert cloud.intent(phrase, "follow") == "none"
     for decision,available,expected in [("none",True,"none"),("attack_target",True,"attack_target"),("attack_target",False,"none")]:
         phrase="Вик, атакуй его"
-        with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй"},
+        with patch.object(cloud,"complete",side_effect=[{"action":"attack_target","quote":"атакуй","combat_scope":"third_party_now"},
                           {"decision":decision,"reply":"Слышу.","memory":"Просьба о помощи."}]):
             assert cloud.reply("viktor",phrase,[],"follow",activity="доступно attack_target: цель" if available else "")[2]==expected
     g.queued = True
