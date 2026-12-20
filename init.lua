@@ -1227,7 +1227,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.92 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.93 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1254,6 +1254,10 @@ registerForEvent("onInit", function()
         trace.write(companion.rideState(source) and "ride.hit" or "defense.hit", "source=" .. tostring(source:GetEntityID().hash) .. " target=" .. tostring(victim:GetEntityID().hash))
       end
       if victim:GetEntityID().hash == playerId and source:IsNPC() then
+        local ally=companion.target()
+        if ally and ally:GetEntityID().hash==source:GetEntityID().hash then
+          trace.write("follow.hitPlayer",tostring(source:GetEntityID().hash).." damage="..tostring(evt.totalDamageReceived))
+        end
         rememberCombat(source, "hit_v")
         if companion.target() then companion.defend(source) end
       elseif source:GetEntityID().hash == playerId and victim:IsNPC() then

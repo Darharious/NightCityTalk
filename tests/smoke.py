@@ -1537,6 +1537,32 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert event in trace, event
     db.close()
 
+# Restoring a seated gang member must repair allegiance before the ride's early return.
+restore = LuaRuntime()
+restore.globals().package.path = str(ROOT / "?.lua") + ";" + restore.globals().package.path
+restore.execute("""
+  local disposition, threats = "hostile", {player=true, enemy=true}
+  EAIAttitude={AIA_Friendly="friendly"}
+  local agent={GetAttitudeTowards=function() return disposition end,
+    SetAttitudeTowards=function(_,other,value) assert(other=="player"); disposition=value end}
+  local player={GetAttitudeAgent=function() return "player" end,GetEntityID=function() return {hash=1} end}
+  local npc={IsActive=function() return true end,IsAttached=function() return true end,
+    GetAttitudeAgent=function() return agent end,GetEntityID=function() return {hash=7} end,
+    GetWorldPosition=function() return {} end,GetAIControllerComponent=function() return {} end,
+    GetSensesComponent=function() end,GetTargetTrackerComponent=function() return {
+      MapThreat=function(_,p) assert(p==player); return "player" end,
+      RemoveThreat=function(_,id) threats[id]=nil end} end}
+  TargetTrackingExtension={IsThreatInThreatList=function(n,p) return n==npc and p==player and threats.player end}
+  Game={GetPlayer=function() return player end,FindEntityByID=function() return npc end}
+  package.loaded.trace={write=function() end}; package.loaded.interactions={questReason=function() end}
+  package.loaded.rides={cancel=function() end,restoreSeat=function()
+    assert(disposition=="friendly" and not threats.player and threats.enemy); return true end}
+  local companion=require("companion")
+  companion.act("follow",{hash=7},nil,true)
+  assert(companion.mode()=="follow")
+  companion.release(); assert(disposition=="hostile" and threats.enemy)
+""")
+
 # Boarding may remain queued while a street NPC is too far for an animated mount.
 hud = LuaRuntime()
 hud.globals().package.path = str(ROOT / "?.lua") + ";" + hud.globals().package.path

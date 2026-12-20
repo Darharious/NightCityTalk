@@ -85,22 +85,31 @@ local function stop(s)
   end
   s.cmd = nil
 end
-local function protectOfficer(s, player)
-  if not s.police then return end
-  local heat=player:GetPreventionSystem():GetHeatStage()
-  if (tonumber(tostring(heat):match("Heat_([0-5])")) or tonumber(heat) or 0)==0 then return end
+-- Faction AI can reacquire V as an enemy when a persistent puppet is loaded.
+local function syncAllegiance(s,player,phase)
   local agent,other=s.npc:GetAttitudeAgent(),player:GetAttitudeAgent()
+  if not agent or not other then return end
   local previous=agent:GetAttitudeTowards(other)
   if previous~=EAIAttitude.AIA_Friendly then
     agent:SetAttitudeTowards(other,EAIAttitude.AIA_Friendly)
     s.previousAttitude=s.previousAttitude or previous
+    trace.write("follow.playerAttitude",tostring(s.entityID.hash).." "..phase.." from="..tostring(previous)
+      .." to="..tostring(agent:GetAttitudeTowards(other)))
   end
   if TargetTrackingExtension.IsThreatInThreatList(s.npc,player,false,true) then
     local tracker=s.npc:GetTargetTrackerComponent()
     tracker:RemoveThreat(tracker:MapThreat(player))
     local senses=s.npc:GetSensesComponent()
     if senses then senses:ResetDetection(player:GetEntityID()) end
-    trace.write("follow.playerThreatCleared",tostring(s.entityID.hash))
+    trace.write("follow.playerThreatCleared",tostring(s.entityID.hash).." "..phase)
+  end
+end
+
+local function guardAllegiance(s,player,phase)
+  local ok,err=pcall(syncAllegiance,s,player,phase)
+  if not ok and tostring(err)~=s.allegianceError then
+    s.allegianceError=tostring(err)
+    trace.write("follow.allegianceError",s.allegianceError)
   end
 end
 
@@ -361,6 +370,7 @@ local function perform(action, npc, finishingRise, turn, restoring)
     session = s
     tracked = s.entityID.hash
     trace.write("follow.sessionReady", tostring(s.entityID.hash))
+    guardAllegiance(s,Game.GetPlayer(),restoring and "restore" or "join")
     if restoring and action=="follow" then
       local ok,seated=pcall(rides.restoreSeat,s,Game.GetPlayer())
       if ok and seated then s.mode,s.elapsed="follow",0; return "Я с тобой." end
@@ -453,7 +463,6 @@ local function perform(action, npc, finishingRise, turn, restoring)
     end)
     s.streetFollower = not ok or street
     trace.write("native.end", "classify follow actor street=" .. tostring(s.streetFollower))
-    s.police=interactions.isPolice(npc)
     if not s.streetFollower or require("crowd_proxy").identity(npc) then
       trace.write("native.begin", "assign follower role")
       setFollower(s)
@@ -704,12 +713,7 @@ local function monitor(s, seconds)
     M.release()
     return busy,nil,resumeAfterScene
   end
-  if s.police then
-    local ok,err=pcall(protectOfficer,s,player)
-    if not ok and tostring(err)~=s.policeError then
-      s.policeError=tostring(err); trace.write("follow.policeError",s.policeError)
-    end
-  end
+  guardAllegiance(s,player,"active")
   protectFromDespawn(s, seconds)
   local scenes = Game.GetSceneSystem():GetScriptInterface()
   if scenes:IsEntityInDialogue(npc:GetEntityID()) then
