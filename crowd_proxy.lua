@@ -116,7 +116,9 @@ local function cleanupBodies()
   for _,body in ipairs(sys:GetTagged(CName.new(bodyTag))) do
     local p=body:GetWorldPosition()
     if (p.x-pos.x)^2+(p.y-pos.y)^2+(p.z-pos.z)^2>120^2 then
-      sys:DeleteEntity(body:GetEntityID())
+      local id=body:GetEntityID()
+      local removed=sys:DeleteEntity(id)
+      trace.write("follow.bodyCleanup",tostring(id.hash).." beyond=120m removed="..tostring(removed))
     end
   end
 end

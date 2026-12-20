@@ -425,10 +425,13 @@ local function update(s, player, seconds, stop)
   if not seated and r.seated and together and not EntityID.IsDefined(info.parentId) then
     r.lostSeatAge=(r.lostSeatAge or 0)+seconds
     if r.lostSeatAge<=3 then return true end
-    if not r.reboarded and math.abs(vehicle:GetCurrentSpeed())<=1 and available(vehicle,r.slot) then
+    if (not r.reboarded or (r.asDriver and r.escape)) and math.abs(vehicle:GetCurrentSpeed())<=1 and available(vehicle,r.slot) then
       local cmd=seatCommand(vehicle,r.slot,"AIMountCommand")
       if cmd and s.ai:SendCommand(cmd) then
         r.reboarded,r.seated,r.age,r.seatCommand=true,false,0,cmd
+        r.directTried,r.confirmUntil,r.approach,r.lostSeatAge=nil,nil,nil,nil
+        cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
+        r.driveCommand,r.routeEnded,r.retryDrive=nil,nil,nil
         trace.write("ride.reboard",tostring(r.slot))
         return true
       end

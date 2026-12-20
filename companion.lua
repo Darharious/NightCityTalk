@@ -498,8 +498,8 @@ function M.defend(attacker, reasonCode)
     weaponMissing = ok and outcome == "no inventory weapon"
     trace.write("defense.weapon", tostring(outcome))
   end
-  if capable then
-    trace.write("defense.requestCombatBegin", tostring(id))
+  if capable or (not weaponMissing and interactions.canTryDefense(s.npc)) then
+    trace.write("defense.requestCombatBegin", tostring(id).." civilian="..tostring(not capable))
     local changed, err = pcall(function()
       NPCPuppet.ChangeHighLevelState(s.npc, gamedataNPCHighLevelState.Combat)
     end)
