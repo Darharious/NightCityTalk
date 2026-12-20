@@ -1561,17 +1561,21 @@ boarding.execute("""
   local player={GetMountedVehicle=function() end}
   for _,slot in ipairs({"driver","passenger"}) do
     gap,mount,request=12,nil,nil
+    gamedataNPCStanceState={Vehicle="vehicle"}
+    CName={new=function(v) return v end}
+    npc.QueueEvent=function(_,evt) assert(evt.name=="Mount"); request=evt end
+    npc.GetStanceStateFromBlackboard=function() return mount and "vehicle" or "stand" end
     local s={npc=npc,ai=ai,entityID=npc:GetEntityID(),ride={id=car:GetEntityID(),slot=slot,
       asDriver=slot=="driver",waitForPlayer=true,age=7,seatCommand={}}}
     assert(ride.update(s,player,1) and s.ride.approach and not request)
     gap=4
     assert(ride.update(s,player,1) and request and not s.ride.seated)
-    assert(request.mountData.isInstant and not request.preservePositionAfterMounting)
-    mount=request.lowLevelMountingInfo
+    assert(request.data.isInstant==false and request.data.slotName==slot)
+    mount={parentId=request.data.mountParentEntityId,slotId={id=request.data.slotName}}
     assert(mount.slotId.id==slot)
     assert(ride.update(s,player,1) and s.ride.seated)
   end
-  assert(events["ride.approach"] and events["ride.mountFallback"] and events["ride.seated"])
+  assert(events["ride.approach"] and events["ride.animatedMount"] and events["ride.seated"])
   VehicleComponent={GetDriverSlotName=function() return "driver" end}
   gamedataMappinVariant={CustomPositionVariant=1}
   gamedataNPCStanceState={Vehicle="vehicle"}

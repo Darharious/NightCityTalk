@@ -354,7 +354,7 @@ end
 
 function M.restoreSeat(s,player)
   local car=player:GetMountedVehicle()
-  if not car or not same(mounted(s.npc),car) then return false end
+  if not car or not same(mounted(s.npc),car) or s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return false end
   local info=Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
   s.ride={id=car:GetEntityID(),slot=info.slotId.id,seated=true,playerBoarded=true,age=0,
     asDriver=info.slotId.id==VehicleComponent.GetDriverSlotName()}
@@ -472,10 +472,18 @@ local function update(s, player, seconds, stop)
         vehicle:GetAIComponent():ReleaseSeatReservedBy(s.entityID)
         local slot = r.slot
         if not r.asDriver and not available(vehicle,slot) then slot=passengerSlot(vehicle) end
-        if slot and mountPassenger(s.npc,vehicle,slot) then
-          r.slot,r.confirmUntil=slot,r.age+6
+        if slot and available(vehicle,slot) then
+          local evt=NewObject("gameMountAIEvent")
+          local data=NewObject("gameMountEventData")
+          if evt and data then
+            data.slotName,data.mountParentEntityId=slot,r.id
+            data.isInstant,data.ignoreHLS=false,true
+            evt.name,evt.data=CName.new("Mount"),data
+            s.npc:QueueEvent(evt)
+            r.slot,r.confirmUntil=slot,r.age+12
+          end
         end
-        trace.write("ride.mountFallback",details.." requested="..tostring(r.confirmUntil~=nil))
+        trace.write("ride.animatedMount",details.." requested="..tostring(r.confirmUntil~=nil))
       end
     end
     if r.seated or EntityID.IsDefined(info.parentId) or (not r.seatCommand and not r.confirmUntil)
@@ -483,6 +491,16 @@ local function update(s, player, seconds, stop)
       trace.write("ride.boardEnded","seated=false age="..tostring(r.age).." "..details)
       M.cancel(s)
       return false, true
+    end
+    return true
+  end
+  if not r.seated and s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then
+    r.poseWait=(r.poseWait or 0)+seconds
+    if r.poseWait>8 then
+      trace.write("ride.poseMismatch",tostring(r.slot))
+      requestExit(s.npc,vehicle,false)
+      M.cancel(s)
+      return false,true
     end
     return true
   end

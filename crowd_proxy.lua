@@ -135,9 +135,12 @@ function M.restore(row,source,condition)
     spec.recordID=TweakDBID.new(t.hash,t.length)
     spec.appearanceName=CName.new(t.appearance)
     local player=Game.GetPlayer()
-    if player:GetMountedVehicle() then return false end
-    local pos,fwd=player:GetWorldPosition(),player:GetWorldForward()
-    spec.position=Vector4.new(pos.x-1.6*fwd.x,pos.y-1.6*fwd.y,pos.z,1)
+    local car=player:GetMountedVehicle()
+    if car and math.abs(car:GetCurrentSpeed())>1 then return false end
+    local anchor=car or player
+    local pos,fwd=anchor:GetWorldPosition(),anchor:GetWorldForward()
+    local offset=car and 5 or 1.6
+    spec.position=Vector4.new(pos.x-offset*fwd.x,pos.y-offset*fwd.y,pos.z,1)
     spec.orientation=player:GetWorldOrientation()
     spec.tags={CName.new("NightCityTalk_"..row.hash)}
     spec.alwaysSpawned,spec.spawnInView,spec.active=true,true,true

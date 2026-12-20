@@ -413,8 +413,8 @@ local function saveCompanion(action, npc, before)
   if companion.intent(npc) ~= action then return end
   local profile = describe(npc).id
   local function rememberTemplate(snapshotId)
-    if not origin then return end
     local ok,err=pcall(function()
+      if not origin and (not profile:match("^npc:") or npc:IsVendor() or npc.m_markAsQuest or interactions.questReason(npc)) then return end
       local record=npc:GetRecordID()
       local appearance=npc:GetCurrentAppearanceName()
       assert(db:exec("INSERT OR IGNORE INTO companion_templates VALUES("..snapshotId..","..
@@ -444,6 +444,15 @@ local function restoreCompanion(dt)
   for result in db:nrows("SELECT * FROM companion_snapshots WHERE id=" .. snapshot) do row = result end
   if row then
     local id = attachedIds[row.hash]
+    if not id then
+      local occupants=read(function()
+        local car=Game.GetPlayer():GetMountedVehicle()
+        if car then return Game.GetMountingFacility():GetMountingInfoMultipleWithIds(EntityID.new(),car:GetEntityID()) end
+      end)
+      for _,seat in ipairs(occupants or {}) do
+        if tostring(seat.childId.hash)==row.hash then id=seat.childId; break end
+      end
+    end
     if row.profile and row.profile:find("{TEXT_",1,true) then
       local source=id and Game.FindEntityByID(id)
       row.profile="npc:"..row.hash..":"..(source and describe(source).name or "Житель Найт-Сити")
@@ -459,6 +468,18 @@ local function restoreCompanion(dt)
       return
     end
     local npc = id and Game.FindEntityByID(id)
+    if not npc and read(function() return Game.GetPlayer():GetMountedVehicle() end) then
+      if not stableActor or stableActor.missing~=snapshot then
+        stableActor={missing=snapshot,since=clipClock}
+      elseif clipClock-stableActor.since>=12 then
+        for t in db:nrows("SELECT * FROM companion_templates WHERE snapshot="..snapshot) do row.template=t end
+        if row.template and proxy.restore(row,nil,condition) then
+          restoreAge=nil
+          trace.write("companion.vehicleRecovery",row.hash)
+        end
+      end
+      return
+    end
     if not npc or not npc:IsAttached() or not npc:IsActive() or combatKey(npc) ~= row.actor then
       stableActor = nil
       return
@@ -766,7 +787,7 @@ local function snapshot(item, aim, aimedDrop)
       end) then
         observedActions[#observedActions+1] = "используешь объект «" .. title .. "»"
       end
-      nearby[#nearby+1] = {d=d, title=title}
+      nearby[#nearby+1] = {d=d, title=title, target=obj:IsNPC() and not silent and not down and read(function() return obj:IsActive() end) and obj:GetEntityID() or nil}
     end
   end
   read(function()
@@ -840,6 +861,7 @@ local function snapshot(item, aim, aimedDrop)
   local current = #observedActions > 0 and table.concat(observedActions, ", ")
     or (work and "идёт анимация в игровой точке; точное занятие по ней не определено"
       or "точное занятие не определено; учитывай наблюдения о движении, позе и реакции")
+  if ride then current=ride end
   facts[#facts+1] = "Действие собеседника сейчас: " .. current
   trace.write("npc.activity", tostring(npc:GetEntityID().hash) .. " " .. current)
   local availability
@@ -870,6 +892,17 @@ local function snapshot(item, aim, aimedDrop)
     end
   end
   facts[#facts+1] = availability
+  item.attackOptions={}
+  if not down and (mode=="follow" or mode=="wait") and interactions.canTryDefense(npc) then
+    for _,entry in ipairs(nearby) do
+      if entry.target and #item.attackOptions<20 then
+        local n=#item.attackOptions+1
+        item.attackOptions[n]=entry.target
+        facts[#facts+1]=string.format("Цель #%d [%s; %.1f м%s]",n,entry.title:gsub("[%[%]]",""),entry.d,
+          aim and aim.hash==entry.target.hash and "; под прицелом" or "")
+      end
+    end
+  end
   local actions = {item.name, "режим=" .. mode, availability}
   local blocked = interactions.questReason(npc)
   if blocked then
@@ -1194,7 +1227,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.90 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.91 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1576,6 +1609,16 @@ registerForEvent("onUpdate", function(dt)
           else actionReply = "Сейчас не могу подобрать предмет." end
         elseif row.detail == "drive" or row.detail == "passenger" then
           actionReply = companion.drive(selected.entity, row.prompt, selected.aimedCar, row.detail == "passenger")
+        elseif row.detail:match("^attack_target:%d+$") then
+          local index=tonumber(row.detail:match("%d+$"))
+          selected.attackId=(selected.attackOptions or {})[index]
+          local target=selected.attackId and Game.FindEntityByID(selected.attackId)
+          if target and target:IsAttached() and target:IsActive() then
+            local silent,down=condition(target)
+            if silent or down then selected.attackId=nil end
+          else selected.attackId=nil end
+          trace.write("turn.chosenTarget",pending.." #"..index.." id="..tostring(key(selected.attackId)))
+          actionReply,actionCheck=companion.attack(selected)
         elseif row.detail == "attack_target" then
           actionReply, actionCheck = companion.attack(selected)
         elseif row.detail == "follow" or row.detail == "wait" or row.detail == "home" then
