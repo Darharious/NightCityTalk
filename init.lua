@@ -46,13 +46,17 @@ local function updateCompanionLock()
   end
   releaseCompanionLock()
 end
+local function isCompanion(npc)
+  local active=companion.target()
+  local id=npc and npc:GetEntityID()
+  return active and id and active:GetEntityID().hash==id.hash
+end
 local function nativeDialogue(npc)
   local player = Game.GetPlayer()
   if not player then return true end
   local scenes = Game.GetSceneSystem():GetScriptInterface()
-  if speechGate.busy(player) or scenes:IsEntityInDialogue(player:GetEntityID()) then return true end
-  if speechGate.owns(npc) then return false end
-  return speechGate.busy(npc) or scenes:IsEntityInDialogue(npc:GetEntityID())
+  if not isCompanion(npc) and scenes:IsEntityInDialogue(player:GetEntityID()) then return true end
+  return npc and scenes:IsEntityInDialogue(npc:GetEntityID())
 end
 local function releaseInteractions()
   if locked then
@@ -60,9 +64,9 @@ local function releaseInteractions()
     if ok then locked = false end
   end
 end
-local function acquireInteractions()
+local function acquireInteractions(actor)
   local ok, acquired = pcall(function()
-    if nativeDialogue(selected.entity) then return false end
+    if nativeDialogue(actor or selected.entity) then return false end
     local manager = Game.GetInteractionManager()
     if not locked and not companion.target() then
       releaseCompanionLock()
@@ -961,7 +965,7 @@ local function conversationReason(item)
   if not item then return end
   local clinic = item.id == "viktor" or item.id == "misty"
   local shop = clinic and item.id or read(function() return item.entity:IsVendor() end)
-  local reason, detail = interactions.questReason(item.entity, shop)
+  local reason, detail = interactions.questReason(item.entity, shop, isCompanion(item.entity))
   if reason then trace.write("conversation.block", tostring(item.name) .. " profile=" .. tostring(item.id) ..
     " shop=" .. tostring(not not shop) .. " " .. reason .. " " .. (detail or "")) end
   return reason
@@ -1148,7 +1152,6 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
   if voiceHeld or pending then return end
   stopProbe()
   if not pcall(startAddress) or not selected or not campaign:match("%S") then return end
-  if not acquireInteractions() then selected = nil; return end
   local preview
   voiceAim, preview, voiceDrop = aimedId()
   voiceCar = companion.aimVehicle()
@@ -1161,6 +1164,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
     local ok, actor = pcall(function() return Game.FindEntityByID(expected) end)
     if ok then preview = actor end
   end
+  if not acquireInteractions(preview or companion.target()) then selected=nil; return end
   local busyQuest = preview and conversationReason(describe(preview))
   if busyQuest or (preview and nativeDialogue(preview)) then
     releaseInteractions()
@@ -1185,7 +1189,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.87 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.88 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1400,7 +1404,7 @@ local function observeWorld(dt)
     return
   end
   if clipClock-world.since<1 or clipClock<(world.nextSpeech or 0) or pending or voiceHeld or playback or locked
-      or visible or overlayOpen or not hud or nativeDialogue(npc) then return end
+      or overlayOpen or not hud or nativeDialogue(npc) then return end
   local a,b=npc:GetWorldPosition(),player:GetWorldPosition()
   if (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2>TALK_RADIUS^2 then return end
   local item=describe(npc)
@@ -1411,7 +1415,6 @@ local function observeWorld(dt)
       quote(campaign)..","..quote(item.id)..",'','world_event',"..quote(change)..","..gender..","..activity..","..quote(traceRun)..")")~=0 then return end
   selected,pending,answer,lockAge=item,db:last_insert_rowid(),"",0
   eventTurn=pending
-  speechGate.hold(npc)
   world.heat,world.combat,world.change,world.nextSpeech=heat,combat,nil,clipClock+5
   trace.write("world.submitted",pending.." "..id.." "..change)
 end
@@ -1445,6 +1448,7 @@ registerForEvent("onUpdate", function(dt)
     if not ok then trace.write("companion.saveError", tostring(err)) end
   end
   local proxyOk, recruited=pcall(proxy.tick,dt,companion,function(source,npc)
+    if speechGate.owns(source) then speechGate.hold(npc) end
     if selected and key(selected.entityID)==key(source:GetEntityID()) then selected.entity,selected.entityID=npc,npc:GetEntityID() end
     if previewActors.target and key(previewActors.target:GetEntityID())==key(source:GetEntityID()) then previewActors.target=npc end
     if playback and playback.actorKey==key(source:GetEntityID()) then playback.entity,playback.actorKey=npc,key(npc:GetEntityID()) end
@@ -1466,7 +1470,8 @@ registerForEvent("onUpdate", function(dt)
   end
   if (locked or pending) and selected then
     lockAge = lockAge + dt
-    local ok, busy = pcall(nativeDialogue, selected.entity)
+    local actor=selected.id=='@address' and (previewActors.target or companion.target()) or selected.entity
+    local ok, busy = pcall(nativeDialogue, actor)
     if not ok or busy or (pending and lockAge > 150) then
       cancelTurn("Штатная реплика: дождитесь окончания.")
       return
@@ -1617,6 +1622,7 @@ registerForEvent("onUpdate", function(dt)
       captionTTL, voiceTurn, visible = 0, nil, false
     end
     if row.status == "speaking" or row.status == "playing" then
+      if eventTurn==pending then speechGate.hold(selected.entity) end
       local ok, pan, gain = pcall(position, selected.entity)
       if ok then
         db:exec(string.format("INSERT OR REPLACE INTO voice_position VALUES(%d,%.5f,%.5f)", pending, pan, gain))
@@ -1659,7 +1665,7 @@ registerForEvent("onUpdate", function(dt)
           playback = nil
         end
       end
-      if row.status=="done" then speechGate.finish() else speechGate.release() end
+      speechGate.release()
       eventTurn=nil
       status, pending, stopRequested, voiceHeld = row.detail, nil, nil, false
       releaseInteractions()

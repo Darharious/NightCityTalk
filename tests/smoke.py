@@ -297,6 +297,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert lua.globals().speaker == "Misty"
         assert lua.globals().caption == "Привет, Ви."
         assert db.execute("SELECT prompt FROM turns ORDER BY id DESC LIMIT 1").fetchone()[0] == "Мисти, привет из микрофона"
+        lua.execute('handlers.ShowDialogLines(nil,{{id=34,speaker=Game.GetPlayer(),duration=15},{id=35,speaker=Game.GetTargetingSystem():GetLookAtObject(),duration=15}})')
         lua.globals().mic(True)
         lua.execute("""
           local aimed=Game.GetTargetingSystem():GetLookAtObject()
@@ -312,7 +313,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert db.execute("SELECT npc FROM turns ORDER BY id DESC LIMIT 1").fetchone()[0] == "viktor"
         assert service.process_one(db, cloud)
         lua.globals().events.onUpdate(0.1)
-        lua.execute('assert(require("speech_gate").owns(Game.GetTargetingSystem():GetLookAtObject())); require("speech_gate").tick(4.1); assert(not require("speech_gate").owns(Game.GetTargetingSystem():GetLookAtObject())); handlers.HideDialogLine(nil,{33})')
+        lua.execute('assert(not require("speech_gate").owns(Game.GetTargetingSystem():GetLookAtObject())); handlers.HideDialogLine(nil,{33})')
         lua.globals().mic(True)
         lua.globals().mic(False)
         with patch.object(cloud, "recognize", side_effect=AssertionError("late microphone start")) as rec:
@@ -699,6 +700,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         return db.execute("SELECT COUNT(*) FROM turns WHERE status='world_event'").fetchone()[0]
     advance_world(2)
     assert world_count()==0
+    lua.execute('handlers.ShowDialogLines(nil,{{id=91,speaker=Game.GetPlayer(),duration=30},{id=92,speaker=actor,duration=30}})')
     g.stars,g.worldCombat=2,True
     advance_world(2)
     event = db.execute("SELECT * FROM turns WHERE status='world_event'").fetchone()

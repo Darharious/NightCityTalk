@@ -8,7 +8,7 @@ end
 
 local scriptedCommands = {"AIMoveToCommand", "AIMoveOnSplineCommand", "AIAnimMoveOnSplineCommand",
   "AIPatrolCommand", "AIRotateToCommand", "AIUseWorkspotCommand"}
-function M.questReason(npc, shopTalk)
+function M.questReason(npc, shopTalk, companionTalk)
   if not npc then return end
   local scenes = attempt(function() return Game.GetSceneSystem():GetScriptInterface() end)
   local inScene = attempt(function() return scenes:IsEntityInScene(npc:GetEntityID()) end)
@@ -17,6 +17,7 @@ function M.questReason(npc, shopTalk)
     local player = Game.GetPlayer()
     local playerDialogue = attempt(function() return scenes:IsEntityInDialogue(player:GetEntityID()) end)
     local npcDialogue = attempt(function() return scenes:IsEntityInDialogue(npc:GetEntityID()) end)
+    if companionTalk then playerDialogue=false end
     if playerDialogue or npcDialogue then return "Идёт штатный диалог. Дождитесь его окончания." end
     local tier = attempt(function() return PlayerPuppet.GetSceneTier(player) end)
     local playerScene = attempt(function() return scenes:IsEntityInScene(player:GetEntityID()) end)

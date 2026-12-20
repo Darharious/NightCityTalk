@@ -12,7 +12,6 @@ function M.owns(actor)
   return owner ~= nil and entityKey(actor) == owner
 end
 
-local graceUntil, heldActor
 local eventActor
 local function voicesetLines(actor, enabled)
   local evt = NewObject("entChangeVoicesetStateEvent")
@@ -22,7 +21,7 @@ end
 
 function M.release()
   if owner then trace.write("speech.release", owner) end
-  owner, graceUntil, heldActor = nil, nil, nil
+  owner = nil
   if eventActor then
     local ok, err = pcall(voicesetLines,eventActor,true)
     if not ok then trace.write("speech.restoreError", tostring(err)) end
@@ -37,11 +36,11 @@ end
 
 function M.hold(actor)
   local key = entityKey(actor)
-  if key == owner then graceUntil = nil; return end
+  if key == owner then return end
   M.release()
-  owner, heldActor = key, actor
+  owner = key
   if not actor then return end
-  trace.write("speech.hold", key)
+  trace.write("speech.hold", key .. (M.busy(actor) and " native line already active" or ""))
   -- Codeware can enumerate components even when a template gives them custom names.
   local function mute(component, knownType)
     if component and (knownType or component:IsA("scnVoicesetComponent")) and component:IsEnabled() then
@@ -70,13 +69,9 @@ function M.busy(actor)
   return false
 end
 
-function M.finish()
-  if owner then graceUntil = now + 4 end
-end
-
 function M.detached(key)
   if owner == key then
-    owner, graceUntil, heldActor, eventActor, mutedComponent = nil, nil, nil, nil, nil
+    owner, eventActor, mutedComponent = nil, nil, nil
   end
   for id, line in pairs(activeLines) do
     if line.actor == key then activeLines[id] = nil end
@@ -85,10 +80,6 @@ end
 
 function M.tick(dt)
   now = now + dt
-  if graceUntil then
-    local ok, scene = pcall(function() return Game.GetSceneSystem():GetScriptInterface():IsEntityInScene(heldActor:GetEntityID()) end)
-    if now >= graceUntil or (ok and scene) then M.release() end
-  end
   for id, line in pairs(activeLines) do
     if line.expires and line.expires <= now then activeLines[id] = nil end
   end
