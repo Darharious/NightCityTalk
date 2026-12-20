@@ -1194,7 +1194,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.89 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.90 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1239,6 +1239,7 @@ registerForEvent("onInit", function()
     if not ok then trace.write("observer.error", class .. " " .. tostring(err)) end
   end
   Observe("PlayerPuppet", "OnDetach", function()
+    require("target_hud").reset()
     scannedIdentity=nil
     world={poll=0}
     if eventTurn then cancelTurn("") end
@@ -1318,6 +1319,7 @@ registerForEvent("onInit", function()
   Observe("SubtitlesGameController", "OnInitialize", function(controller) hud = controller end)
   Observe("SubtitlesGameController", "OnUninitialize", function()
     observedSquads, codexCache = {}, {}
+    require("target_hud").reset()
     trace.write("engine.hudUninitialize")
     speechGate.reset()
     pcall(releaseCompanionLock)
@@ -1359,7 +1361,7 @@ registerForEvent("onInit", function()
   db:exec("DELETE FROM voice_position")
   for row in db:nrows("SELECT campaign FROM preferences WHERE id=1") do campaign = row.campaign end
 end)
-registerForEvent("onShutdown", function() speechGate.reset(); pcall(releaseCompanionLock); companion.release(); pcall(proxy.shutdown); stopProbe(); if pending or locked or playback then cancelTurn("") end end)
+registerForEvent("onShutdown", function() require("target_hud").reset(); speechGate.reset(); pcall(releaseCompanionLock); companion.release(); pcall(proxy.shutdown); stopProbe(); if pending or locked or playback then cancelTurn("") end end)
 registerForEvent("onOverlayOpen", function() overlayOpen = true end)
 registerForEvent("onOverlayClose", function()
   overlayOpen = false
@@ -1424,6 +1426,7 @@ local function observeWorld(dt)
   trace.write("world.submitted",pending.." "..id.." "..change)
 end
 registerForEvent("onUpdate", function(dt)
+  if hud then require("target_hud").update(dt,aimedId,describe,condition,TALK_RADIUS,groundIds) end
   clipClock = clipClock + dt
   trace.tick(dt)
   if restoreAge then

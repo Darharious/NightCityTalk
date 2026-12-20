@@ -214,9 +214,9 @@ function M.addTestMoney(npc)
     accepted and after == before+5 and "Добавлено 5 €$." or "Начисление 5 €$ не подтверждено.", before, after)
 end
 
-function M.observe(npc, down)
+function M.observe(npc, down, diagnostic)
   local offer = {}
-  local ok, balance = pcall(funds, npc, true)
+  local ok, balance = pcall(funds, npc, diagnostic~=false)
   if ok then offer.balance = balance else trace.write("money.readError", tostring(balance)) end
   offer.weapon = not down and inventory(npc)
   offer.fight = not down and M.canFight(npc)
