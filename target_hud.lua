@@ -39,15 +39,20 @@ local function create()
   bar:SetHAlign(inkEHorizontalAlign.Left)
   bar:SetTintColor(cyan)
   bar:Reparent(box)
-  details=label(box,23,HDRColor.new({Red=0.88,Green=0.90,Blue=0.92,Alpha=1}))
+  details=label(box,17,HDRColor.new({Red=0.88,Green=0.90,Blue=0.92,Alpha=1}))
   box:Reparent(root)
   panel=box
   trace.write("hud.targetReady","inkHUDLayer")
 end
 
 local function draw(aimedId,describe,condition,radius,groundIds)
-  local _,npc=aimedId()
   local player=Game.GetPlayer()
+  local board=player and player:GetPlayerStateMachineBlackboard()
+  if not board or board:GetInt(Game.GetAllBlackboardDefs().PlayerStateMachine.Vision)~=1 then
+    if panel then panel:SetVisible(false) end
+    return
+  end
+  local _,npc=aimedId()
   if not npc or not player then if panel then panel:SetVisible(false) end; return end
   local a,b=npc:GetWorldPosition(),player:GetWorldPosition()
   if (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2>radius^2 then

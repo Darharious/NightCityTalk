@@ -378,7 +378,7 @@ local function update(s, player, seconds, stop)
   r.age = r.age + seconds
   local vehicle = Game.FindEntityByID(r.id)
   if not vehicle then M.cancel(s); return false, true end
-  local together = same(car, vehicle)
+  local together = same(car or mounted(player), vehicle)
   local info = Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
   local seated = EntityID.IsDefined(info.parentId) and info.parentId.hash==r.id.hash and info.slotId.id==r.slot
   if r.playerRequestAge then
@@ -386,7 +386,10 @@ local function update(s, player, seconds, stop)
     if together or r.playerRequestAge>=6 then r.playerRequestAge=nil end
   end
   if together then r.playerBoarded = true end
-  if r.exiting or ((r.playerBoarded or (not r.asDriver and not r.waitForPlayer)) and not together) then
+  r.playerAway = together and 0 or (r.playerAway or 0) + seconds
+  local left = r.playerAway >= 1.5 and (r.playerBoarded or (not r.asDriver and not r.waitForPlayer))
+      and math.abs(vehicle:GetCurrentSpeed()) <= 1
+  if r.exiting or left then
     if not seated then
       if r.exiting then
         local vehiclePose=s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle
@@ -484,6 +487,16 @@ local function update(s, player, seconds, stop)
           end
         end
         trace.write("ride.animatedMount",details.." requested="..tostring(r.confirmUntil~=nil))
+      end
+    end
+    if r.confirmUntil and r.age>r.confirmUntil and not r.finalBoard and speed<=1 and gap<=6
+        and not EntityID.IsDefined(info.parentId) and available(vehicle,r.slot) then
+      r.finalBoard=true
+      local cmd=seatCommand(vehicle,r.slot,"AIMountCommand")
+      if cmd and s.ai:SendCommand(cmd) then
+        r.seatCommand,r.confirmUntil=cmd,r.age+12
+        trace.write("ride.retryMount",details)
+        return true
       end
     end
     if r.seated or EntityID.IsDefined(info.parentId) or (not r.seatCommand and not r.confirmUntil)

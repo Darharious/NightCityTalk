@@ -85,6 +85,35 @@ local function stop(s)
   end
   s.cmd = nil
 end
+local function protectOfficer(s, player)
+  if not s.police then return end
+  local heat=player:GetPreventionSystem():GetHeatStage()
+  if (tonumber(tostring(heat):match("Heat_([0-5])")) or tonumber(heat) or 0)==0 then return end
+  local agent,other=s.npc:GetAttitudeAgent(),player:GetAttitudeAgent()
+  local previous=agent:GetAttitudeTowards(other)
+  if previous~=EAIAttitude.AIA_Friendly then
+    agent:SetAttitudeTowards(other,EAIAttitude.AIA_Friendly)
+    s.previousAttitude=s.previousAttitude or previous
+  end
+  if TargetTrackingExtension.IsThreatInThreatList(s.npc,player,false,true) then
+    local tracker=s.npc:GetTargetTrackerComponent()
+    tracker:RemoveThreat(tracker:MapThreat(player))
+    local senses=s.npc:GetSensesComponent()
+    if senses then senses:ResetDetection(player:GetEntityID()) end
+    trace.write("follow.playerThreatCleared",tostring(s.entityID.hash))
+  end
+end
+
+local function restoreAttitude(s)
+  if not s or not s.previousAttitude then return end
+  local ok,err=pcall(function()
+    local agent,other=s.npc:GetAttitudeAgent(),Game.GetPlayer():GetAttitudeAgent()
+    if agent:GetAttitudeTowards(other)==EAIAttitude.AIA_Friendly then
+      agent:SetAttitudeTowards(other,s.previousAttitude)
+    end
+  end)
+  if not ok then trace.write("follow.attitudeRestoreError",tostring(err)) end
+end
 local function setFollower(s)
   if s.role then return end
   local ok, err = pcall(function()
@@ -118,6 +147,7 @@ function M.release()
   local ok, err = pcall(stop, s)
   if not ok then print("[NightCityTalk] companion stop: " .. tostring(err)) end
   restoreRole(s)
+  restoreAttitude(s)
 end
 function M.target()
   return session and session.npc
@@ -305,7 +335,7 @@ local function startNavigation(s, player, allowStreetRecovery)
 end
 local function perform(action, npc, finishingRise, turn, restoring)
   local s = session
-  local busy = interactions.questReason(npc)
+  local busy = interactions.questReason(npc,nil,s and s.entityID.hash==npc:GetEntityID().hash)
   if busy then return busy end
   if s and s.entityID.hash ~= npc:GetEntityID().hash then
     return "Сначала отпусти текущего спутника."
@@ -423,6 +453,7 @@ local function perform(action, npc, finishingRise, turn, restoring)
     end)
     s.streetFollower = not ok or street
     trace.write("native.end", "classify follow actor street=" .. tostring(s.streetFollower))
+    s.police=interactions.isPolice(npc)
     if not s.streetFollower or require("crowd_proxy").identity(npc) then
       trace.write("native.begin", "assign follower role")
       setFollower(s)
@@ -461,7 +492,7 @@ function M.defend(attacker, reasonCode)
   local s, player = session, Game.GetPlayer()
   if not s or s.ride or (s.mode ~= "follow" and s.mode ~= "wait") or s.dialogue then return end
   if not attacker or not attacker:IsNPC() or not attacker:IsActive() then return end
-  if interactions.hasTruce(attacker) or interactions.questReason(s.npc) or interactions.questReason(attacker) then return end
+  if interactions.hasTruce(attacker) or interactions.questReason(s.npc,nil,true) or interactions.questReason(attacker) then return end
   local id = attacker:GetEntityID().hash
   if id == s.entityID.hash or id == player:GetEntityID().hash then return end
   local capable=interactions.canFight(s.npc)
@@ -482,6 +513,12 @@ function M.defend(attacker, reasonCode)
         and TargetTrackingExtension.IsThreatInThreatList(current, player, false, true) then return true end
   end
   if not capable and s.nativeRetryId==id and (s.nativeRetry or 0)>0 then return end
+  local weaponOutcome
+  if not capable and not s.defense then
+    local drawn,outcome=pcall(interactions.drawForDefense,s.npc)
+    if drawn then weaponOutcome=outcome end
+    trace.write("defense.prepareWeapon",tostring(outcome))
+  end
   local known, trackedBefore = pcall(TargetTrackingExtension.IsThreatInThreatList, s.npc, attacker, false, true)
   local ok, started = pcall(function() return AIActionHelper.TryStartCombatWithTarget(s.npc, attacker) end)
   if not capable then
@@ -497,7 +534,9 @@ function M.defend(attacker, reasonCode)
   stop(s)
   trace.write("defense.target", "id=" .. tostring(id) .. " engine=" .. tostring(ok and started))
   local weaponMissing
-  if not s.defense then
+  if weaponOutcome then
+    weaponMissing=weaponOutcome=="no inventory weapon"
+  elseif not s.defense then
     local ok, outcome = pcall(interactions.drawForDefense, s.npc)
     weaponMissing = ok and outcome == "no inventory weapon"
     trace.write("defense.weapon", tostring(outcome))
@@ -517,7 +556,7 @@ function M.defend(attacker, reasonCode)
     return AIActionHelper.SetCommandCombatTarget(context, attacker, false, 0)
   end)
   s.holsterAge, s.holsterRequested = nil, nil
-  s.defense = {target=id, entityID=attacker:GetEntityID(), age=0, assigned=bound and assigned, retryWeapon=weaponMissing, addedThreat=known and not trackedBefore, ordered=reasonCode == "order"}
+  s.defense = {retryArmed=not capable and not (ok and started), target=id, entityID=attacker:GetEntityID(), age=0, assigned=bound and assigned, retryWeapon=weaponMissing, addedThreat=known and not trackedBefore, ordered=reasonCode == "order"}
   trace.write("defense.commandTarget", tostring(id) .. " assigned=" .. tostring(s.defense.assigned) ..
     (bound and "" or " error=" .. tostring(assigned)))
   trace.write("defense.start", "target=" .. tostring(id) .. " resume=" .. s.mode .. " via=" .. (reasonCode or "damage"))
@@ -570,7 +609,7 @@ function M.playerRideAction(slot)
 end
 function M.drive(npc, phrase, aimed, passenger)
   local s = session
-  if not npc or not s or M.mode(npc) == "inactive" or s.defense or s.dialogue or interactions.questReason(npc) then
+  if not npc or not s or M.mode(npc) == "inactive" or s.defense or s.dialogue or interactions.questReason(npc,nil,true) then
     return "Сейчас не могу сесть за руль."
   end
   local ok, reply = pcall(rides.drive, s, Game.GetPlayer(), stop, phrase, aimed, passenger)
@@ -632,7 +671,7 @@ local function monitor(s, seconds)
     end)
     if ok then s.detachSnapshot=snapshot end
   end
-  local busy = interactions.questReason(npc, s.ride and s.ride.seated and true or nil)
+  local busy = interactions.questReason(npc, s.ride and s.ride.seated and true or nil, true)
   local d = s.defense
   if d then
     local inPlayerCombat = player.IsInCombat and player:IsInCombat()
@@ -664,6 +703,12 @@ local function monitor(s, seconds)
     trace.write("follow.questRelease", tostring(s.entityID.hash) .. " " .. busy)
     M.release()
     return busy,nil,resumeAfterScene
+  end
+  if s.police then
+    local ok,err=pcall(protectOfficer,s,player)
+    if not ok and tostring(err)~=s.policeError then
+      s.policeError=tostring(err); trace.write("follow.policeError",s.policeError)
+    end
   end
   protectFromDespawn(s, seconds)
   local scenes = Game.GetSceneSystem():GetScriptInterface()
@@ -786,6 +831,14 @@ local function monitor(s, seconds)
       trace.write("defense.weaponRecheck", tostring(outcome))
     end
     local fighting = interactions.inCombat(npc)
+    if d.retryArmed and not fighting and d.age>=1 and interactions.hasEquippedWeapon(npc) then
+      local target=Game.FindEntityByID(d.entityID)
+      if target and target:IsActive() and not interactions.hasTruce(target) then
+        d.retryArmed=false
+        local ok,started=pcall(AIActionHelper.TryStartCombatWithTarget,npc,target)
+        trace.write("defense.armedRetry",tostring(d.target).." accepted="..tostring(ok and started==true))
+      end
+    end
     if fighting and not d.started then
       d.started = true
       trace.write("defense.combatObserved", tostring(d.target))

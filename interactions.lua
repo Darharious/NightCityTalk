@@ -6,6 +6,11 @@ local function attempt(fn)
   if ok then return value end
 end
 
+function M.isPolice(npc)
+  return attempt(function() return npc:IsCharacterPolice() end) or
+    attempt(function() return npc:GetAttitudeAgent():GetAttitudeGroup()==CName.new("police") end)
+end
+
 local scriptedCommands = {"AIMoveToCommand", "AIMoveOnSplineCommand", "AIAnimMoveOnSplineCommand",
   "AIPatrolCommand", "AIRotateToCommand", "AIUseWorkspotCommand"}
 function M.questReason(npc, shopTalk, companionTalk)
@@ -13,6 +18,10 @@ function M.questReason(npc, shopTalk, companionTalk)
   local scenes = attempt(function() return Game.GetSceneSystem():GetScriptInterface() end)
   local inScene = attempt(function() return scenes:IsEntityInScene(npc:GetEntityID()) end)
   local ambientShop = false
+  -- A recruited patrol officer can enter a background prevention scene during free roam.
+  if companionTalk and inScene and not npc.m_markAsQuest and not shopTalk then
+    shopTalk = M.isPolice(npc)
+  end
   if shopTalk and scenes then
     local player = Game.GetPlayer()
     local playerDialogue = attempt(function() return scenes:IsEntityInDialogue(player:GetEntityID()) end)
@@ -155,22 +164,21 @@ function M.activeWeapon(npc)
   if not loot then return weapon end
 end
 
+function M.hasEquippedWeapon(npc)
+  local held=M.activeWeapon(npc)
+  local kind=held and attempt(function() return tostring(RPGManager.GetItemType(held:GetItemID())):match("Wea_%w+") end)
+  return kind~=nil and kind~="Wea_Fists"
+end
+
 function M.canTryDefense(npc)
   if M.canFight(npc) then return true end
   return attempt(function()
-    if not npc:IsActive() or not npc:GetTargetTrackerComponent() then return false end
-    local held=M.activeWeapon(npc)
-    local kind=held and tostring(RPGManager.GetItemType(held:GetItemID()))
-    return (kind and kind:match("Wea_") and not kind:find("Wea_Fists",1,true)) or inventory(npc)~=nil
+    return npc:IsActive() and npc:GetTargetTrackerComponent() and (M.hasEquippedWeapon(npc) or inventory(npc)~=nil)
   end)==true
 end
 
 function M.drawForDefense(npc)
-  local current = M.activeWeapon(npc)
-  if current then
-    local kind = tostring(attempt(function() return RPGManager.GetItemType(current:GetItemID()) end))
-    if kind:match("Wea_") and not kind:find("Wea_Fists",1,true) then return "already armed" end
-  end
+  if M.hasEquippedWeapon(npc) then return "already armed" end
   local weapon = inventory(npc)
   if not weapon then return "no inventory weapon" end
   return equip(npc,weapon) and ("requested " .. weapon.kind) or "equip rejected"

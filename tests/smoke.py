@@ -1538,6 +1538,30 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     db.close()
 
 # Boarding may remain queued while a street NPC is too far for an animated mount.
+hud = LuaRuntime()
+hud.globals().package.path = str(ROOT / "?.lua") + ";" + hud.globals().package.path
+hud.execute("""
+  package.loaded.companion={mode=function() return "follow" end}
+  package.loaded.interactions={questReason=function() return "busy" end}
+  package.loaded.trace={write=function(event) assert(event~="hud.targetError") end}
+  local vision,queries,visible=0,0,false
+  local actor={GetWorldPosition=function() return {x=0,y=0,z=0} end,
+    GetPlayerStateMachineBlackboard=function() return {GetInt=function() return vision end} end}
+  local noop=function() end
+  local widget=setmetatable({SetVisible=function(_,value) visible=value end},
+    {__index=function() return noop end})
+  Game={GetPlayer=function() return actor end,GetAllBlackboardDefs=function() return {PlayerStateMachine={Vision=1}} end,
+    GetInkSystem=function() return {GetLayer=function() return {GetVirtualWindow=function()
+      return {GetWidget=function() return widget end} end} end} end}
+  CName={new=function(v) return v end}; HDRColor=CName; NewObject=function() return widget end
+  inkEAnchor={CenterLeft=1}; inkEHorizontalAlign={Left=1}
+  local function tick() require("target_hud").update(0.5,function() queries=queries+1; return 7,actor end,
+    function() return {name="Test"} end,noop,30) end
+  tick(); assert(queries==0 and not visible)
+  vision=1; tick(); assert(queries==1 and visible)
+  vision=0; tick(); assert(queries==1 and not visible)
+""")
+
 boarding = LuaRuntime()
 boarding.globals().package.path = str(ROOT / "?.lua") + ";" + boarding.globals().package.path
 boarding.execute("""
@@ -1552,7 +1576,7 @@ boarding.execute("""
   local car={GetEntityID=function() return {hash=42} end,GetAIComponent=function() return ai end,
     GetWorldPosition=function() return position(0) end,GetCurrentSpeed=function() return 0 end}
   local npc={GetWorldPosition=function() return position(gap) end,GetEntityID=function() return {hash=7} end}
-  local facility={GetMountingInfoSingleWithObjects=function() return mount or {} end,
+  local facility={GetMountingInfoSingleWithObjects=function(_,actor) return actor==npc and mount or {} end,
     GetMountingInfoSingleWithIds=function() return {} end,Mount=function(_,req) request=req end}
   Game={FindEntityByID=function() return car end,GetMountingFacility=function() return facility end}
   AICommandState={Enqueued="queued"}; moveMovementType={Walk="walk"}
@@ -1623,6 +1647,11 @@ boarding.execute("""
   player.GetPreventionSystem=function() return {GetHeatStage=function() return "Heat_0" end} end
   assert(ride.update(s,player,1) and sent[5].maxSpeed==12 and sent[5].targetPosition.x==65)
   player.GetMountedVehicle=function() end
+  assert(ride.update(s,player,1) and not s.ride.exitCommand)
+  player.GetMountedVehicle=function() return car end
+  assert(ride.update(s,player,1) and not s.ride.exitCommand)
+  player.GetMountedVehicle=function() end
+  assert(ride.update(s,player,1) and not s.ride.exitCommand)
   assert(ride.update(s,player,1) and s.ride.exitCommand)
   mount=nil
   assert(ride.update(s,player,2) and s.ride)
