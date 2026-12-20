@@ -352,6 +352,16 @@ function M.drive(s, player, stop, phrase, aimed, passenger)
   return "Сажусь за руль. Поедем, когда ты будешь в машине."
 end
 
+function M.restoreSeat(s,player)
+  local car=player:GetMountedVehicle()
+  if not car or not same(mounted(s.npc),car) then return false end
+  local info=Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
+  s.ride={id=car:GetEntityID(),slot=info.slotId.id,seated=true,playerBoarded=true,age=0,
+    asDriver=info.slotId.id==VehicleComponent.GetDriverSlotName()}
+  trace.write("ride.restoredSeat",tostring(info.slotId.id))
+  return true
+end
+
 local function update(s, player, seconds, stop)
   local car = player:GetMountedVehicle()
   local r = s.ride
@@ -443,7 +453,7 @@ local function update(s, player, seconds, stop)
     local state=r.seatCommand and tostring(s.ai:GetCommandState(r.seatCommand)) or "none"
     local details=string.format("slot=%s distance=%.1fm speed=%.1f state=%s",tostring(r.slot),gap,speed,state)
     if state~=r.lastBoardState then trace.write("ride.boardState",details); r.lastBoardState=state end
-    if not r.seated and not EntityID.IsDefined(info.parentId) and not r.directTried and r.age>=8 and speed<=1 then
+    if not r.seated and not EntityID.IsDefined(info.parentId) and not r.directTried and (r.age>=8 or (not r.asDriver and gap<=4 and r.age>=2)) and speed<=1 then
       if gap>6 and not r.approach then
         local cmd=NewObject("AIFollowTargetCommand")
         if cmd then
@@ -495,7 +505,7 @@ local function update(s, player, seconds, stop)
       for _,entry in ipairs(player:GetTargetTrackerComponent():GetHostileThreats(false) or {}) do
         local enemy=entry.entity
         if enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,s.npc) and not api.hasTruce(enemy)
-            and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
+            and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
           if r.fireTarget~=enemy:GetEntityID().hash or not api.inCombat(s.npc) then
             if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then return "target rejected" end
             r.fireTarget=enemy:GetEntityID().hash

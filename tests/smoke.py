@@ -1587,7 +1587,11 @@ boarding.execute("""
   npc.GetStanceStateFromBlackboard=function() return pose end
   mount={parentId=car:GetEntityID(),slotId={id="driver"}}
   player.GetMountedVehicle=function() return car end
-  local s={npc=npc,ai=ai,ride={id=car:GetEntityID(),slot="driver",asDriver=true,seated=true,age=0}}
+  local s={npc=npc,ai=ai}
+  mount.slotId.id="passenger"
+  assert(ride.restoreSeat(s,player) and s.ride.seated and not s.ride.asDriver and #sent==0)
+  mount.slotId.id="driver"
+  assert(ride.restoreSeat(s,player) and s.ride.asDriver and #sent==0)
   assert(ride.update(s,player,1) and sent[1].targetPosition.x==20)
   x=80
   assert(ride.update(s,player,1) and sent[1].state=="stopped" and sent[2].targetPosition.x==80)

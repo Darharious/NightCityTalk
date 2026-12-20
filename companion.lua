@@ -331,6 +331,10 @@ local function perform(action, npc, finishingRise, turn, restoring)
     session = s
     tracked = s.entityID.hash
     trace.write("follow.sessionReady", tostring(s.entityID.hash))
+    if restoring and action=="follow" then
+      local ok,seated=pcall(rides.restoreSeat,s,Game.GetPlayer())
+      if ok and seated then s.mode,s.elapsed="follow",0; return "Я с тобой." end
+    end
   end
   if action == "follow" and s.mode == "wait" and s.cmd and not s.defense then
     s.turn = turn or s.turn
@@ -498,7 +502,7 @@ function M.defend(attacker, reasonCode)
     weaponMissing = ok and outcome == "no inventory weapon"
     trace.write("defense.weapon", tostring(outcome))
   end
-  if capable or (not weaponMissing and interactions.canTryDefense(s.npc)) then
+  if capable then
     trace.write("defense.requestCombatBegin", tostring(id).." civilian="..tostring(not capable))
     local changed, err = pcall(function()
       NPCPuppet.ChangeHighLevelState(s.npc, gamedataNPCHighLevelState.Combat)
@@ -656,9 +660,10 @@ local function monitor(s, seconds)
       return
     end
     if s.ride and s.ride.seated then return end
+    local resumeAfterScene=not require("crowd_proxy").identity(npc)
     trace.write("follow.questRelease", tostring(s.entityID.hash) .. " " .. busy)
     M.release()
-    return busy
+    return busy,nil,resumeAfterScene
   end
   protectFromDespawn(s, seconds)
   local scenes = Game.GetSceneSystem():GetScriptInterface()
@@ -1046,8 +1051,8 @@ function M.update(dt)
   if session.elapsed < interval then return end
   local seconds = session.elapsed
   session.elapsed = 0
-  local ok, message, failedActor = pcall(monitor, session, seconds)
-  if ok then return message, failedActor end
+  local ok, message, failedActor, retryRestore = pcall(monitor, session, seconds)
+  if ok then return message, failedActor, retryRestore end
   print("[NightCityTalk] companion update: " .. tostring(message))
   trace.write("mod.updateError", message)
   M.release()

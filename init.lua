@@ -444,6 +444,10 @@ local function restoreCompanion(dt)
   for result in db:nrows("SELECT * FROM companion_snapshots WHERE id=" .. snapshot) do row = result end
   if row then
     local id = attachedIds[row.hash]
+    if row.profile and row.profile:find("{TEXT_",1,true) then
+      local source=id and Game.FindEntityByID(id)
+      row.profile="npc:"..row.hash..":"..(source and describe(source).name or "Житель Найт-Сити")
+    end
     if tonumber(row.managed)==1 then
       for t in db:nrows("SELECT * FROM companion_templates WHERE snapshot="..snapshot) do row.template=t end
       local restored,ended=proxy.restore(row,id,condition)
@@ -497,6 +501,7 @@ local function restoreCompanion(dt)
       if not ok then trace.write("follow.proxyError",tostring(reply)) end
     end
     companion.act(row.mode, id, nil, true)
+    if companion.intent(npc)~=row.mode then restoreAge,stableActor=0,nil end
     trace.write("companion.restored", row.actor .. " wanted=" .. row.mode .. " actual=" .. companion.mode(npc))
   end
 end
@@ -911,11 +916,11 @@ describe = function(npc)
   local origin=proxy.identity(npc)
   if origin then return {id=origin.profile,name=origin.name,entity=npc,entityID=npc:GetEntityID()} end
   local function resolve(raw)
-    if type(raw) ~= "string" or raw == "" or raw=="None" or raw=="Unknown" then return end
+    if type(raw) ~= "string" or raw:find("{TEXT_",1,true) or raw == "" or raw=="None" or raw=="Unknown" then return end
     local locKey = raw:match("^%s*[Ll][Oo][Cc][Kk][Ee][Yy]#%s*(%d+)%s*$")
     if locKey then
       local text = localizedNames[locKey] or read(function() return GetLocalizedText("LocKey#" .. locKey) end)
-      if type(text)=="string" and text~="" and not text:lower():find("lockey#",1,true) then return text end
+      if type(text)=="string" and text~="" and not text:find("{TEXT_",1,true) and not text:lower():find("lockey#",1,true) then return text end
     elseif not raw:match("^Character%.") then return raw end
   end
   local record = read(function() return TweakDBInterface.GetCharacterRecord(npc:GetRecordID()) end)
@@ -1189,7 +1194,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.88 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.89 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1299,7 +1304,7 @@ registerForEvent("onInit", function()
       scannedIdentity=nil
       local text=read(function() return FromVariant(board:GetVariant(defs.ScannerName)):GetDisplayName() end)
       if text and text:match("^LocKey#") then text=read(function() return GetLocalizedText(text) end) end
-      if text and text~="" and text~="Житель Найт-Сити" and not text:match("^LocKey#") then
+      if text and text~="" and not text:find("{TEXT_",1,true) and text~="Житель Найт-Сити" and not text:match("^LocKey#") then
         scannedIdentity={hash=tostring(npc:GetEntityID().hash),name=text}
       end
       return
