@@ -675,10 +675,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
       end
       Game.GetTargetingSystem=function() return targeting end
     """)
+    lua.execute("""
+      Game.GetTimeSystem=function() return {GetGameTime=function() return 1 end} end
+      GameTime={Hours=function() return 23 end,Minutes=function() return 7 end}
+      Game.GetWeatherSystem=function() return {GetWeatherState=function() return {name={value="24h_weather_sunny"}} end} end
+    """)
     lua.execute('handlers.SendJumpToAnimEnt(nil,actor,{value="test_boxing_idle"})')
     command("Пойдём", "follow")
     context = db.execute("SELECT npc_gender,npc_activity FROM turns ORDER BY id DESC LIMIT 1").fetchone()
     assert "Уровень полицейского розыска собеседника неизвестен" in context[1]
+    assert "23:07, ночь" in context[1] and "ясная ночь" in context[1] and "weather_sunny" not in context[1]
     assert "test_boxing_idle" in context[1]
     assert all(fact in context[1] for fact in ("Пригнулся","Испуган","Куртка","Пистолет","Рядом: Misty"))
     # Exercise the actual CET update, SQLite worker and subtitle path.
@@ -1661,6 +1667,22 @@ boarding.execute("""
     assert(ride.update(s,player,1) and s.ride.seated)
   end
   assert(events["ride.approach"] and events["ride.animatedMount"] and events["ride.seated"])
+  local oldSend=ai.SendCommand
+  local target
+  Vector4={new=function(x,y,z) return {x=x,y=y,z=z} end}
+  WorldPosition={new=function() return {} end,SetVector4=function(w,p) w.point=p end}
+  AIPositionSpec={new=function() return {} end,SetWorldPosition=function(s,w) s.point=w.point end}
+  AIActionHelper={GetTargetSlotPosition=function(_,slot) assert(slot=="seat_front_right"); return true,position(1) end}
+  car.GetWorldRight=function() return position(1) end
+  ai.SendCommand=function(_,cmd) target=cmd.movementTarget.point; return true end
+  local approach={npc=npc,ai=ai,entityID=npc:GetEntityID(),ride={id=car:GetEntityID(),slot="seat_front_right",
+    waitForPlayer=true,age=8,seatCommand={},boardGap=3.9,boardProgressAt=0}}
+  gap,mount,request=4,nil,nil
+  assert(ride.update(approach,player,1) and target.x==2 and events["ride.doorApproach"] and not request)
+  gap=2
+  assert(ride.update(approach,player,1) and request and request.data.slotName=="seat_front_right")
+  ai.SendCommand=oldSend
+
   VehicleComponent={GetDriverSlotName=function() return "driver" end}
   gamedataMappinVariant={CustomPositionVariant=1}
   gamedataNPCStanceState={Vehicle="vehicle"}

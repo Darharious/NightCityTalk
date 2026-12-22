@@ -598,9 +598,21 @@ local function snapshot(item, aim, aimedDrop)
   if read(function() return npc:IsCharacterPolice() end) then facts[#facts+1] = "Полицейский" end
   if read(function() return npc:IsCharacterCivilian() end) then facts[#facts+1] = "Гражданский" end
   local affiliation = read(function() return npc:GetAffiliation() end)
+  local hour,minute
+  read(function()
+    local t=Game.GetTimeSystem():GetGameTime()
+    hour,minute=GameTime.Hours(t),GameTime.Minutes(t)
+  end)
+  local night=type(hour)=="number" and (hour>=22 or hour<6)
+  if type(hour)=="number" and type(minute)=="number" then
+    local period=night and "ночь" or (hour<12 and "утро" or (hour<18 and "день" or "вечер"))
+    fact("Местное игровое время: ",string.format("%02d:%02d, %s",hour,minute,period))
+  end
   local weather=read(function() return Game.GetWeatherSystem() end)
   if weather then
-    fact("Текущая погода в игре: ", read(function() return weather:GetWeatherState().name.value end))
+    local state=read(function() return weather:GetWeatherState().name.value end)
+    if night and type(state)=="string" and state:lower():find("sunny",1,true) then state="ясная ночь" end
+    fact("Текущая погода в игре: ",state)
     local rain=enum(read(function() return weather:GetRainIntensityType() end))
     fact("Осадки: ", ({NoRain="без дождя",LightRain="небольшой дождь",HeavyRain="сильный дождь"})[rain])
   end
@@ -1227,7 +1239,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.98 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.99 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)

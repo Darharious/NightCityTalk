@@ -23,6 +23,24 @@ local function available(car, slot)
   return not EntityID.IsDefined(info.childId) and ai and not ai:IsSeatReserved(slot)
 end
 
+local function boardingPoint(car,slot)
+  local name=tostring(slot.value or slot)
+  local side=name:find("right",1,true) and 1 or (name:find("left",1,true) and -1)
+  if not side then return end
+  local ok,seat=AIActionHelper.GetTargetSlotPosition(car,slot)
+  if not ok or not seat then return end
+  local right=car:GetWorldRight()
+  return Vector4.new(seat.x+side*right.x,seat.y+side*right.y,car:GetWorldPosition().z,1)
+end
+
+local function identitySnapshot(npc,phase)
+  local ok,value=pcall(function()
+    return tostring(npc:GetEntityID().hash).." record="..TweakDBID.ToStringDEBUG(npc:GetRecordID())
+      .." appearance="..tostring(npc:GetCurrentAppearanceName())
+  end)
+  if ok then trace.write("ride.identity",phase.." "..value) end
+end
+
 local function passengerSlot(car, preferred)
   local seats = TweakDBInterface.GetVehicleRecord(car:GetRecordID()):VehDataPackage():VehSeatSet()
   for i=0,seats:GetVehSeatsCount()-1 do
@@ -454,6 +472,7 @@ local function update(s, player, seconds, stop)
           end
           return true
         end
+        identitySnapshot(s.npc,"afterExit")
         trace.write("ride.exitConfirmed",tostring(r.id.hash).." seat free, vehicle pose cleared")
       end
       M.cancel(s); return false, true
@@ -461,6 +480,7 @@ local function update(s, player, seconds, stop)
     if not r.exiting then
       cancelCommand(vehicle:GetAIComponent(), r.driveCommand)
       r.driveCommand = nil
+      identitySnapshot(s.npc,"beforeExit")
       local cmd=seatCommand(vehicle,r.slot,"AIUnmountCommand")
       if cmd and s.ai:SendCommand(cmd) then r.exitCommand=cmd end
       r.exiting = r.exitCommand~=nil or requestExit(s.npc,vehicle,false)
@@ -520,6 +540,36 @@ local function update(s, player, seconds, stop)
       trace.write("ride.boardStalled",details)
     end
     if not r.seated and not EntityID.IsDefined(info.parentId) and not r.directTried and (r.age>=8 or (not r.asDriver and gap<=4 and r.age>=2)) and speed<=1 then
+      local found,point=pcall(boardingPoint,vehicle,r.slot)
+      local doorGap
+      if found and point then
+        local pos=s.npc:GetWorldPosition()
+        doorGap=math.sqrt((pos.x-point.x)^2+(pos.y-point.y)^2+(pos.z-point.z)^2)
+      end
+      if doorGap and doorGap>1.3 and not r.doorAttempt then
+        r.doorAttempt=true
+        local ok,cmd=pcall(function()
+          local move=NewObject("AIMoveToCommand")
+          local wp=WorldPosition.new()
+          WorldPosition.SetVector4(wp,point)
+          local spec=AIPositionSpec.new()
+          AIPositionSpec.SetWorldPosition(spec,wp)
+          move.movementTarget,move.movementType=spec,moveMovementType.Walk
+          move.desiredDistanceFromTarget,move.finishWhenDestinationReached=0.6,true
+          return move
+        end)
+        if ok and cmd then
+          cancelCommand(s.ai,r.seatCommand)
+          r.seatCommand=nil
+          if s.ai:SendCommand(cmd) then
+            r.seatCommand,r.approach,r.doorUntil=cmd,true,r.age+12
+            trace.write("ride.doorApproach",details.." doorDistance="..tostring(doorGap))
+            return true
+          end
+        end
+      end
+      if r.doorUntil and doorGap and doorGap>1.3 and r.age<r.doorUntil
+          and (commandState==AICommandState.Executing or commandState==AICommandState.Enqueued) then return true end
       if gap>6 and not r.approach then
         local cmd=NewObject("AIFollowTargetCommand")
         if cmd then
