@@ -1900,40 +1900,21 @@ boarding.execute("""
   TargetTrackingExtension.IsThreatInThreatList=function(target,owner) return target==enemy and owner==npc end
   allyCombat,armed=true,true
   pose=gamedataNPCStanceState.Vehicle
-  car.GetRecordID=function() return "car" end
-  TweakDBInterface={GetVehicleRecord=function(id) assert(id=="car"); return {
-    VehDataPackage=function() return {WindowsRollDown=function() return true end} end} end}
-  NPCPuppet.ChangeStanceState=function(n,state) assert(n==npc); pose=state end
-  local gun={IsAttached=function() return true end, GetCurrentTriggerMode=function() return {Type=function() return "auto" end} end}
-  package.loaded.interactions.vehicleWeapon=function() if armed then return "WeaponRight Wea_Rifle",gun end end
-  Game.GetTargetingSystem=function() return {IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end} end
-  enemy.GetWorldPosition=function() return {x=10} end
-  local point={x=10,z=1.3}
-  gun.GetWorldPosition=function() return {} end
-  gun.GetWorldForward=function() return {} end
-  Matrix={GetTranslation=function(m) return m.translation end}
-  TargetComponentFilterType={Shooting=1}
-  Game.GetTargetingSystem=function() return {
-    IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end,
-    GetBestComponentOnTargetObject=function(_,start,forward,t,filter)
-      assert(t==enemy and filter==1); return {GetLocalToWorld=function() return {translation=point} end}
-    end} end
-  AIActionHelper.ShouldShootDirectlyAtTarget=function(_,_,pos) return pos==point end
-  AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and pos==point and t==enemy) end}
-  local retries=0
-  AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
-  assert(ride.update(s,player,2) and retries==1 and shots==1)
-  assert(pose=="window" and events["ride.windowCombat"])
-  assert(events["ride.fireRequest"])
-  AIActionHelper.ShouldShootDirectlyAtTarget=function() return false end
-  events["ride.fireRequest"]=nil
-  assert(ride.update(s,player,2) and s.ride.fireStatus:find("aim=waiting",1,true) and not events["ride.fireRequest"])
-  AIActionHelper.ShouldShootDirectlyAtTarget=function() return true end
-  assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
+  local assigned,binds=nil,0
+  ai.GetScriptContext=function() return true,77 end
+  ScriptExecutionContext={GetArgumentObject=function(_,key)
+    if key=="CommandCombatTarget" then return assigned end
+    if key=="CombatTarget" then return enemy end
+  end,SetArgumentObject=function(_,key,value) assert(key=="CommandCombatTarget"); assigned=value end}
+  AIActionHelper.SetCommandCombatTarget=function(_,who) assigned=who; binds=binds+1; return true end
+  AIWeapon={Fire=function() error("vehicle combat must be executed by the NPC") end}
+  assert(ride.update(s,player,2) and assigned==enemy and binds==1 and pose=="vehicle")
+  assert(ride.update(s,player,2) and binds==1 and s.ride.fireStatus:find("commandTarget=assigned",1,true))
+  -- The game chooses when the passenger leans out.
+  pose="window"
   armed=false
   npc.GetTargetTrackerComponent=player.GetTargetTrackerComponent
   npc.GetAIControllerComponent=function() return {GetScriptContext=function() return true,77 end} end
-  ScriptExecutionContext={GetArgumentObject=function(ctx,key) assert(ctx==77 and key=="CombatTarget"); return enemy end}
   package.loaded.interactions.prepareVehicleWeapon=function(n,r,window)
     assert(n==npc and window); shots=shots+1; return "window slot accepted Wea_Rifle"
   end

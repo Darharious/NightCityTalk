@@ -299,16 +299,19 @@ local function cancelCommand(ai, cmd)
 end
 
 -- Only release the aim target installed by this ride; scene commands own their targets.
-local function aimAt(s,r,enemy)
+local function assignCombatTarget(s,r,enemy)
   if not enemy and not r.aimId then return end
   local ready,context=s.ai:GetScriptContext()
   if not ready then return end
   local current=ScriptExecutionContext.GetArgumentObject(context,"CommandCombatTarget")
-  if current and current:GetEntityID().hash~=r.aimId then return end
+  if current and current:GetEntityID().hash~=r.aimId then
+    r.aimId=nil
+    return enemy and current:GetEntityID().hash==enemy:GetEntityID().hash
+  end
   if enemy then
     local id=enemy:GetEntityID().hash
-    if current and id==r.aimId then return end
-    if AIActionHelper.SetCommandCombatTarget(context,enemy,false,0) then r.aimId=id end
+    if current and id==r.aimId then return true end
+    if AIActionHelper.SetCommandCombatTarget(context,enemy,false,0) then r.aimId=id; return true end
   else
     if current then ScriptExecutionContext.SetArgumentObject(context,"CommandCombatTarget",nil) end
     r.aimId=nil
@@ -318,7 +321,7 @@ end
 function M.cancel(s)
   local r = s.ride
   if not r then return end
-  pcall(aimAt,s,r,nil)
+  pcall(assignCombatTarget,s,r,nil)
   s.ride = nil
   local ok, err = pcall(function()
     cancelCommand(s.ai, r.seatCommand)
@@ -457,12 +460,9 @@ local function vehicleEnemy(r,npc,player,api)
   return first,source
 end
 
-local function closeCombatWindow(s,r)
-  pcall(aimAt,s,r,nil)
-  if r.windowRequested and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow then
-    NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.Vehicle)
-  end
-  r.windowRequested=nil
+local function clearRideCombat(s,r)
+  pcall(assignCombatTarget,s,r,nil)
+  r.fireTarget,r.fireAccepted=nil,nil
   r.windowEquipResult,r.windowEquipAttempted=nil,nil
 end
 
@@ -536,7 +536,7 @@ local function update(s, player, seconds, stop)
   end
   local left = playerLeft and math.abs(vehicle:GetCurrentSpeed()) <= 1
   if r.exiting or left or (r.leaveRequested and math.abs(vehicle:GetCurrentSpeed())<=1) then
-    if seated then closeCombatWindow(s,r) end
+    if seated then clearRideCombat(s,r) end
     if not seated then
       if r.exiting then
         local inSeatPose=vehiclePose(s.npc)
@@ -740,12 +740,12 @@ local function update(s, player, seconds, stop)
       else allowed=vs:CanPassengersShootInCarChase(r.id) end
       local info=role.." chaseAllowed="..tostring(allowed)
       local enemy,via=vehicleEnemy(r,s.npc,player,api)
-      if not enemy then closeCombatWindow(s,r); r.fireTarget=nil; return info.." no hostile target" end
+      if not enemy then clearRideCombat(s,r); r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
-      if r.aimId and r.aimId~=id then aimAt(s,r,nil) end
-      local held,weapon=api.vehicleWeapon(s.npc,r.asDriver)
+      if r.aimId and r.aimId~=id then assignCombatTarget(s,r,nil) end
+      local held=api.vehicleWeapon(s.npc,r.asDriver)
       if r.asDriver and not held then
-        closeCombatWindow(s,r)
+        clearRideCombat(s,r)
         r.fireTarget,r.fireAccepted=nil,nil
         if r.age>=(r.nextEquip or 0) then
           r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,true)
@@ -753,7 +753,7 @@ local function update(s, player, seconds, stop)
         end
         return info.." driving target="..tostring(id).." equip="..tostring(r.weaponRequest)
       end
-      if r.fireTarget~=id or (held and held~=r.lastHeld) or
+      if r.fireTarget~=id or
           (r.age>=(r.retryFireAt or 0) and (not r.fireAccepted or not api.inCombat(s.npc))) then
         local started=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
         r.fireAccepted=started or api.threat(s.npc,enemy)
@@ -763,19 +763,9 @@ local function update(s, player, seconds, stop)
         end
         r.fireTarget,r.retryFireAt=id,r.age+6
       end
-      r.lastHeld=held
-      if r.fireAccepted and readCombat and npcCombat and not r.windowRequested
-          and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle then
-        if r.windowSupported==nil then
-          local record=TweakDBInterface.GetVehicleRecord(vehicle:GetRecordID())
-          local package=record and record:VehDataPackage()
-          r.windowSupported=package and package:WindowsRollDown() or false
-        end
-        if r.windowSupported then
-          NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.VehicleWindow)
-          r.windowRequested=true
-          trace.write("ride.windowCombat",role.." requested target="..tostring(id))
-        end
+      if r.fireAccepted then
+        local ok,assigned=pcall(assignCombatTarget,s,r,enemy)
+        info=info.." commandTarget="..(ok and (assigned and "assigned" or "unassigned") or "unavailable")
       end
       local atWindow=npcCombat==true and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow
       if not held and atWindow and (not r.windowEquipAttempted or r.age>=(r.nextEquip or 0)) then
@@ -783,40 +773,15 @@ local function update(s, player, seconds, stop)
         r.windowEquipAttempted=atWindow
         r.nextEquip=r.age+6
       end
-      if atWindow and r.fireAccepted and weapon and weapon:IsAttached() then
-        local seen=Game.GetTargetingSystem():IsVisibleTarget(s.npc,enemy)
-        local senses=not seen and s.npc:GetSensesComponent()
-        local visible=seen or (senses and senses:IsAgentVisible(enemy))
-        info=info.." visibility="..(seen and "targeting" or visible and "senses" or "unconfirmed")
-        local trigger=weapon:GetCurrentTriggerMode()
-        if visible and trigger then
-          local ok=pcall(aimAt,s,r,enemy)
-          local targeting=Game.GetTargetingSystem()
-          local part=targeting:GetBestComponentOnTargetObject(weapon:GetWorldPosition(),weapon:GetWorldForward(),
-            enemy,TargetComponentFilterType.Shooting)
-          local pos=part and Matrix.GetTranslation(part:GetLocalToWorld())
-          if not pos then
-            local found,slot=AIActionHelper.GetTargetSlotPosition(enemy,CName.new("Head"))
-            if found then pos=slot end
-          end
-          if not pos then return info.." aim=no target point target="..tostring(id) end
-          if AIActionHelper.ShouldShootDirectlyAtTarget(s.npc,weapon,pos) then
-            AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),pos,enemy)
-            trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held.." aim="..(part and "component" or "head"))
-          else
-            info=info.." aim=waiting bound="..tostring(ok and r.aimId==id)
-          end
-        end
-      end
       info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
       return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia)
-        .." npcCombat="..tostring(npcCombat).." windowsRollDown="..tostring(r.windowSupported)
+        .." npcCombat="..tostring(npcCombat)
         .." stance="..tostring(s.npc:GetStanceStateFromBlackboard())
     end)
     if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
   elseif not defending then
-    closeCombatWindow(s,r)
-    r.fireTarget,r.fireStatus,r.lastHeld,r.nextEquip,r.weaponRequest=nil,nil,nil,nil,nil
+    clearRideCombat(s,r)
+    r.fireStatus,r.nextEquip,r.weaponRequest=nil,nil,nil
   end
   if r.asDriver and together then
     local ok,heat=pcall(function() return player:GetPreventionSystem():GetHeatStage() end)
