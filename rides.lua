@@ -33,6 +33,11 @@ local function boardingPoint(car,slot)
   return Vector4.new(seat.x+side*right.x,seat.y+side*right.y,car:GetWorldPosition().z,1)
 end
 
+local function weaponSnapshot(npc,phase)
+  local ok,err=pcall(function() require("interactions").traceVehicleWeapon(npc,phase) end)
+  if not ok then trace.write("ride.weaponSnapshotError",phase.." "..tostring(err)) end
+end
+
 local function identitySnapshot(npc,phase)
   local ok,value=pcall(function()
     return tostring(npc:GetEntityID().hash).." record="..TweakDBID.ToStringDEBUG(npc:GetRecordID())
@@ -313,6 +318,7 @@ end
 local function board(s, car, slot, destination, stop)
   local cmd = seatCommand(car,slot,"AIMountCommand")
   if not cmd then return false end
+  weaponSnapshot(s.npc,"beforeBoard")
   stop(s)
   s.ride = {id=car:GetEntityID(), slot=slot, destination=destination, age=0}
   local r = s.ride
@@ -380,6 +386,7 @@ function M.restoreSeat(s,player)
   local together=same(car,player:GetMountedVehicle() or mounted(player))
   s.ride={id=info.parentId,slot=info.slotId.id,seated=true,playerBoarded=together,waitForPlayer=true,age=0,
     asDriver=info.slotId.id==VehicleComponent.GetDriverSlotName()}
+  weaponSnapshot(s.npc,"restoredSeat")
   trace.write("ride.restoredSeat",tostring(info.slotId.id))
   return true
 end
@@ -499,6 +506,7 @@ local function update(s, player, seconds, stop)
           end
           return true
         end
+        weaponSnapshot(s.npc,"afterExit")
         identitySnapshot(s.npc,"afterExit")
         trace.write("ride.exitConfirmed",tostring(r.id.hash).." seat free, vehicle pose cleared")
       end
@@ -660,6 +668,7 @@ local function update(s, player, seconds, stop)
   end
   if not r.seated then
     r.seated, r.seatCommand, r.age = true, nil, 0
+    weaponSnapshot(s.npc,"seated")
     trace.write("ride.seated", tostring(r.slot))
   end
   if (r.asDriver or r.waitForPlayer) and not together and r.age > 60 then M.cancel(s); return false, true end

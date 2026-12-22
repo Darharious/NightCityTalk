@@ -1643,6 +1643,24 @@ weapons.execute("""
   assert(api.prepareVehicleWeapon({})=="inventory unavailable")
   left=rifle
   assert(api.vehicleWeapon({})=="WeaponLeft Wea_Rifle")
+  left=nil
+  local body=nil
+  local cmd
+  local npc={GetRecordID=function() return 7 end,GetAIControllerComponent=function() return {
+    SendCommand=function(_,c) cmd=c; return true end} end}
+  TweakDBInterface={GetCharacterRecord=function() return {PrimaryEquipment=function() return "primary" end} end}
+  AIActionTransactionSystem={CalculateEquipmentItems=function(n,g,level)
+    assert(n==npc and g=="primary" and level==-1)
+    return {{Item=function() return {GetID=function() return "rifle" end} end,
+      OnBodySlot=function() return {GetID=function() return "back" end} end}}
+  end}
+  ts.GetItemInSlot=function(_,n,slot) if slot=="back" then return body end end
+  TweakDBID.ToStringDEBUG=function(id) return id end
+  ItemID={GetTDBID=function(id) return id end}; NewObject=function() return {} end
+  assert(api.prepareVehicleWeapon(npc)=="inventory unavailable" and not cmd)
+  body=rifle
+  assert(api.prepareVehicleWeapon(npc)=="requested from body Wea_Rifle" and cmd.failIfItemNotFound)
+
 """)
 
 boarding = LuaRuntime()

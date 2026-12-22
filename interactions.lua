@@ -190,8 +190,44 @@ function M.vehicleWeapon(npc)
   end
 end
 
+-- Some native loadouts keep the rifle in its body slot until combat starts.
+local function carriedFirearm(npc)
+  local record=TweakDBInterface.GetCharacterRecord(npc:GetRecordID())
+  local group=record and record:PrimaryEquipment()
+  if not group then return nil,"no primary group" end
+  local entries=AIActionTransactionSystem.CalculateEquipmentItems(npc,group,-1)
+  local configured={}
+  for _,entry in ipairs(entries) do
+    local item=entry:Item()
+    if item then configured[#configured+1]=TweakDBID.ToStringDEBUG(item:GetID()) end
+    local slot=entry:OnBodySlot()
+    if slot then
+      local actual=Game.GetTransactionSystem():GetItemInSlot(npc,slot:GetID())
+      local id=actual and actual:GetItemID()
+      local kind=id and weaponKind(id)
+      if firearms[kind] then return {id=id,kind=kind},table.concat(configured,",") end
+    end
+  end
+  return nil,table.concat(configured,",")
+end
+
+function M.traceVehicleWeapon(npc,phase)
+  local listed,reason=inventory(npc,true)
+  local ok,carried,configured=pcall(carriedFirearm,npc)
+  trace.write("ride.weaponSnapshot",phase.." actor="..tostring(npc:GetEntityID().hash)
+    .." held="..(M.vehicleWeapon(npc) or "unconfirmed").." inventory="..(listed and listed.kind or reason)
+    .." body="..(ok and carried and carried.kind or "unconfirmed")
+    .." primary="..(ok and configured or "unavailable"))
+end
+
 function M.prepareVehicleWeapon(npc)
   local weapon,reason=inventory(npc,true)
+  if not weapon then
+    local ok,carried=pcall(carriedFirearm,npc)
+    if ok and carried then
+      return equip(npc,carried) and ("requested from body "..carried.kind) or ("equip rejected "..carried.kind)
+    end
+  end
   if not weapon then return reason end
   return equip(npc,weapon) and ("requested "..weapon.kind) or ("equip rejected "..weapon.kind)
 end
