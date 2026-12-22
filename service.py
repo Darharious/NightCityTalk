@@ -190,7 +190,7 @@ class Alice:
                   "свои деньги NPC. give_item — просьба отдать предмет, даже если его называют «его» или «это». "
                   "drop — положить или бросить оружие. truce — прекратить бой, сдаться или договориться о перемирии. "
                   "pickup — просьба спутнику взять лежащий рядом предмет в свой инвентарь. give_item — отдать свой предмет игроку. attack_target — явная просьба спутнику атаковать указанного третьего персонажа прямо сейчас. Помочь против третьих лиц — не fight. Не считай угрозу в условной части просьбы вызовом на бой.")
-        rules += " «Куда едем?» — вопрос о текущем маршруте, action=none. drive — просьба спутнику сесть за руль машины или ехать к метке на карте, в том числе когда модель машины названа разговорно. passenger — просьба сесть пассажиром или просто сесть в машину без просьбы вести."
+        rules += " «Куда едем?» — вопрос о текущем маршруте, action=none. drive — просьба спутнику сесть за руль машины или ехать к метке на карте, в том числе когда модель машины названа разговорно. passenger — просьба сесть пассажиром или просто сесть в машину без просьбы вести. exit_vehicle — просьба выйти из машины. «Выходи из машины» — exit_vehicle."
         rules += (" Для fight и attack_target заполни combat_scope: duel_now для прямого вызова драться "
                   "с игроком сейчас или third_party_now для прямой просьбы атаковать третье лицо сейчас. "
                   "Для остальных реплик поле не нужно. «Не хочешь пойти со мной снять с одного чижика скальп?» — "
@@ -250,6 +250,9 @@ class Alice:
         text = prompt.casefold()
         if action == "pickup" and observation_question(prompt):
             return "none"
+        if mode in companion_modes and action in ("drive","passenger","exit_vehicle","none") and re.fullmatch(
+                r"\s*(?:пожалуйста[, ]+)?(?:выйди|выходи|вылезай)(?:те)?\s+из\s+(?:машины|авто|тачки)[.!? ]*", text):
+            action, quote = "exit_vehicle", prompt
         if action == "drive" and "пассажир" in text:
             action = "passenger"
         if action in ("pay", "wallet", "payment_status") and re.search(r"\b(?:я\s+(?:тебе\s+|вам\s+)?(?:заплачу|дам|переведу)|(?:тебе|вам)\s+заплачу)\b", text):
@@ -285,7 +288,7 @@ class Alice:
             return "none"
         if action == "companion_status" and mode in companion_modes:
             return action
-        allowed = ("follow",) if mode == "inactive" else ("follow", "wait", "home", "drive", "passenger")
+        allowed = ("follow",) if mode == "inactive" else ("follow", "wait", "home", "drive", "passenger", "exit_vehicle")
         return action if action in (*allowed, "pay", "wallet", "payment_status", "draw", "fight", "offer_payment", "give_item", "drop", "truce", "attack_target", "pickup") else "none"
 
     def choose_ground_item(self, npc, prompt, history, activity):
@@ -326,7 +329,7 @@ class Alice:
         defeated = "Выведен из боя" in activity.split(", ")
         self.trace("turn.intent", action=action, mode=mode)
         if "Доступен только разговор:" in activity and action in (
-                "follow", "wait", "home", "pay", "draw", "drop", "fight", "attack_target", "truce", "pickup", "drive", "passenger"):
+                "follow", "wait", "home", "pay", "draw", "drop", "fight", "attack_target", "truce", "pickup", "drive", "passenger", "exit_vehicle"):
             return "Пока занят делом. Можем поговорить здесь.", history[-1]["memory"] if history else "", "none"
         if action == "fight" and "доступно attack_target" in activity:
             # When the companion and crosshair target differ, never redirect an order at the player.
@@ -340,7 +343,7 @@ class Alice:
         amount_received = int(receipt[1]) if receipt else 0
         status_reply = (f"Последний подтверждённый перевод тебе — {amount_received} евродолларов."
                         if amount_received else "Подтверждённого перевода тебе у меня нет, Ви.")
-        if action in ("drive","passenger"):
+        if action in ("drive","passenger","exit_vehicle"):
             return ("", previous_memory, action) if mode in ("follow","wait","follow_pending") and not defeated else ("Сейчас не могу сесть за руль.", previous_memory, "none")
         if defeated and action == "follow":
             return "Сейчас не могу подняться.", previous_memory, "none"

@@ -1227,7 +1227,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.93 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.94 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1611,6 +1611,8 @@ registerForEvent("onUpdate", function(dt)
           if (mode == "follow" or mode == "wait") and not selected.down then
             actionReply, actionCheck = interactions.act(row.detail, selected, pending)
           else actionReply = "Сейчас не могу подобрать предмет." end
+        elseif row.detail == "exit_vehicle" then
+          actionReply = companion.exitVehicle(selected.entity)
         elseif row.detail == "drive" or row.detail == "passenger" then
           actionReply = companion.drive(selected.entity, row.prompt, selected.aimedCar, row.detail == "passenger")
         elseif row.detail:match("^attack_target:%d+$") then

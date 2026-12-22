@@ -1518,6 +1518,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     db.execute("UPDATE turns SET status='action_request',detail='fight' WHERE id=?",(injured["id"],))
     g.events.onUpdate(0.1)
     assert db.execute("SELECT status FROM turns WHERE id=?",(injured["id"],)).fetchone()[0]=="cancelled"
+    with patch.object(cloud,"complete",return_value={"action":"passenger","quote":"из машины"}):
+        assert cloud.reply("viktor","Выходи из машины",[],"follow")[2]=="exit_vehicle"
     trace = Path(g.tracePath).read_text(encoding="utf-8")
     run = Path(g.tracePath).name.removesuffix("_companion.txt")
     cloud_file = service.ROOT / "traces" / (run + "_cloud.txt")
@@ -1645,6 +1647,9 @@ boarding.execute("""
   mount.slotId.id="passenger"
   assert(ride.restoreSeat(s,player) and s.ride.seated and not s.ride.asDriver and #sent==0)
   mount.slotId.id="driver"
+  player.GetMountedVehicle=function() end
+  assert(ride.restoreSeat(s,player) and s.ride.asDriver and not s.ride.playerBoarded)
+  player.GetMountedVehicle=function() return car end
   assert(ride.restoreSeat(s,player) and s.ride.asDriver and #sent==0)
   assert(ride.update(s,player,1) and sent[1].targetPosition.x==20)
   x=80
@@ -1689,5 +1694,10 @@ boarding.execute("""
   player.IsInCombat=function() return true end
   s.ride={id=car:GetEntityID(),slot="passenger",age=0,seated=true}
   assert(ride.update(s,player,1) and s.ride.seated and shots==2 and #sent==6)
+  assert(ride.exitVehicle(s,player) and s.ride.leaveRequested)
+  assert(ride.update(s,player,1) and s.ride.exitCommand and s.boardAttempt==42)
+  mount=nil; pose="stand"
+  local busy,ended=ride.update(s,player,2)
+  assert(ended and not busy and not s.ride and s.boardAttempt==42)
 """)
 print("PASS: Lua UI + SQLite + companion, trace, restart, two NPCs, two playthroughs, mocked AI and WAV, boarding, failures")

@@ -374,6 +374,14 @@ local function perform(action, npc, finishingRise, turn, restoring)
     if restoring and action=="follow" then
       local ok,seated=pcall(rides.restoreSeat,s,Game.GetPlayer())
       if ok and seated then s.mode,s.elapsed="follow",0; return "Я с тобой." end
+      local read,inVehicle=pcall(function()
+        return npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle
+      end)
+      if read and inVehicle then
+        s.mode,s.elapsed,s.awaitSeat="follow",0,true
+        trace.write("ride.restorePending",tostring(s.entityID.hash))
+        return "Я с тобой."
+      end
     end
   end
   if action == "follow" and s.mode == "wait" and s.cmd and not s.defense then
@@ -616,6 +624,13 @@ function M.playerRideAction(slot)
   trace.write("ride.playerError",tostring(message))
   return "Не удалось выполнить действие в машине."
 end
+function M.exitVehicle(npc)
+  if M.mode(npc)=="inactive" or not npc or interactions.questReason(npc,nil,true) then return "Сейчас не могу выйти." end
+  local ok,reply=pcall(rides.exitVehicle,session,Game.GetPlayer())
+  if ok then return reply end
+  trace.write("ride.exitError",tostring(reply))
+  return "Не удалось запросить выход."
+end
 function M.drive(npc, phrase, aimed, passenger)
   local s = session
   if not npc or not s or M.mode(npc) == "inactive" or s.defense or s.dialogue or interactions.questReason(npc,nil,true) then
@@ -741,7 +756,14 @@ local function monitor(s, seconds)
       s.mode = nil
       return perform("follow", npc)
     end
-    if busyRide then return end
+    if busyRide then
+      if s.ride then s.awaitSeat=nil end
+      return
+    end
+    if s.awaitSeat then
+      s.awaitSeat,s.mode=nil,nil
+      return perform("follow",npc)
+    end
   end
   if s.defense and s.defense.scenePaused then
     s.defense.scenePaused = nil
@@ -966,6 +988,14 @@ local function monitor(s, seconds)
   if s.policy then
     local goal = player:GetWorldPosition()
     local gap = distance(pos, goal)
+    if gap>1000 and require("crowd_proxy").identity(npc) then
+      if not s.remotePosition then trace.write("follow.positionOutOfRange",tostring(gap)) end
+      s.remotePosition=true
+      s.progressOrigin,s.progressAge=nil,0
+      return
+    end
+    if s.remotePosition then s.progressOrigin,s.progressAge=pos,0 end
+    s.remotePosition=nil
     if gap <= 4 then
       s.progressOrigin, s.progressAge = pos, 0
     else

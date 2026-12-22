@@ -314,6 +314,7 @@ local function marker()
 end
 
 function M.drive(s, player, stop, phrase, aimed, passenger)
+  if not s.ride then M.restoreSeat(s,player) end
   if s.ride then
     if not passenger and s.ride.asDriver and not s.ride.destination then
       s.ride.destination=marker()
@@ -353,18 +354,39 @@ function M.drive(s, player, stop, phrase, aimed, passenger)
 end
 
 function M.restoreSeat(s,player)
-  local car=player:GetMountedVehicle()
-  if not car or not same(mounted(s.npc),car) or s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return false end
+  if s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return false end
   local info=Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
-  s.ride={id=car:GetEntityID(),slot=info.slotId.id,seated=true,playerBoarded=true,age=0,
+  if not EntityID.IsDefined(info.parentId) or not info.slotId or not info.slotId.id then return false end
+  local car=Game.FindEntityByID(info.parentId)
+  if not car or not car.GetCurrentSpeed then return false end
+  local together=same(car,player:GetMountedVehicle() or mounted(player))
+  s.ride={id=info.parentId,slot=info.slotId.id,seated=true,playerBoarded=together,waitForPlayer=true,age=0,
     asDriver=info.slotId.id==VehicleComponent.GetDriverSlotName()}
   trace.write("ride.restoredSeat",tostring(info.slotId.id))
   return true
 end
 
+function M.exitVehicle(s,player)
+  if not s.ride then M.restoreSeat(s,player) end
+  local r=s.ride
+  if not r then return "Движок пока не подтверждает моё место в машине." end
+  local car=Game.FindEntityByID(r.id)
+  if not car or math.abs(car:GetCurrentSpeed())>1 then return "Сначала останови машину." end
+  r.leaveRequested=true
+  s.boardAttempt=r.id.hash
+  trace.write("ride.exitRequested",tostring(r.id.hash))
+  return "Выхожу."
+end
+
 local function update(s, player, seconds, stop)
   local car = player:GetMountedVehicle()
   local r = s.ride
+  if not r and s.npc.GetStanceStateFromBlackboard and gamedataNPCStanceState
+      and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle then
+    if not M.restoreSeat(s,player) then s.awaitSeat=true; return true end
+    stop(s)
+    r=s.ride
+  end
   if not r then
     if not car then s.boardAttempt = nil; return end
     if s.boardAttempt == car:GetEntityID().hash or not driver(player) or mounted(s.npc) then return end
@@ -389,7 +411,7 @@ local function update(s, player, seconds, stop)
   r.playerAway = together and 0 or (r.playerAway or 0) + seconds
   local left = r.playerAway >= 1.5 and (r.playerBoarded or (not r.asDriver and not r.waitForPlayer))
       and math.abs(vehicle:GetCurrentSpeed()) <= 1
-  if r.exiting or left then
+  if r.exiting or left or (r.leaveRequested and math.abs(vehicle:GetCurrentSpeed())<=1) then
     if not seated then
       if r.exiting then
         local vehiclePose=s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle
