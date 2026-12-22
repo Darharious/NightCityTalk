@@ -157,6 +157,13 @@ local function inventory(npc,ranged,preferred,driver)
   return first,ranged and "no firearm in inventory snapshot" or "no inventory weapon"
 end
 
+function M.inventorySidearm(npc)
+  local weapon,reason=inventory(npc,true,nil,true)
+  if weapon then return weapon.kind end
+  if reason=="inventory unavailable" then return "инвентарь недоступен" end
+  return "не обнаружен в текущем инвентаре"
+end
+
 local function equip(npc, weapon)
   local cmd = NewObject("AIEquipCommand")
   cmd.slotId, cmd.itemId = TweakDBID.new("AttachmentSlots.WeaponRight"), ItemID.GetTDBID(weapon.id)

@@ -754,10 +754,13 @@ local function update(s, player, seconds, stop)
         r.windowEquipAttempted=atWindow
         r.nextEquip=r.age+6
       end
-      if atWindow and r.fireAccepted and weapon and weapon:IsAttached() and
-          Game.GetTargetingSystem():IsVisibleTarget(s.npc,enemy) then
+      if atWindow and r.fireAccepted and weapon and weapon:IsAttached() then
+        local seen=Game.GetTargetingSystem():IsVisibleTarget(s.npc,enemy)
+        local senses=not seen and s.npc:GetSensesComponent()
+        local visible=seen or (senses and senses:IsAgentVisible(enemy))
+        info=info.." visibility="..(seen and "targeting" or visible and "senses" or "unconfirmed")
         local trigger=weapon:GetCurrentTriggerMode()
-        if trigger then
+        if visible and trigger then
           AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),enemy:GetWorldPosition(),enemy)
           trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held)
         end

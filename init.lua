@@ -709,6 +709,7 @@ local function snapshot(item, aim, aimedDrop)
   local function label(obj) return itemLabel(obj:GetItemID()) end
   local held = interactions.activeWeapon(npc)
   if held then fact("Экипированное оружие: ", label(held) or enum(read(function() return RPGManager.GetItemType(held:GetItemID()) end))) end
+  fact("Твой пистолет или револьвер: ",interactions.inventorySidearm(npc))
   local clothes = {}
   for _, slot in ipairs({"Head","Face","Chest","Torso","Legs","Feet"}) do
     local obj = read(function() return Game.GetTransactionSystem():GetItemInSlot(npc, TweakDBID.new("AttachmentSlots." .. slot)) end)
@@ -1247,7 +1248,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.110 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.111 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1419,6 +1420,7 @@ registerForEvent("onInit", function()
   db:exec("CREATE TABLE IF NOT EXISTS combat_memory (campaign TEXT, actor TEXT, kind TEXT, PRIMARY KEY(campaign,actor,kind))")
   db:exec("CREATE TABLE IF NOT EXISTS preferences (id INTEGER PRIMARY KEY, campaign TEXT NOT NULL)")
   db:exec("CREATE TABLE IF NOT EXISTS llm_settings (id INTEGER PRIMARY KEY, model TEXT NOT NULL)")
+  db:exec("CREATE TABLE IF NOT EXISTS voice_service(id INTEGER PRIMARY KEY,stamp INTEGER,state TEXT)")
   db:exec("CREATE TABLE IF NOT EXISTS speech_settings (id INTEGER PRIMARY KEY, language TEXT NOT NULL)")
   for row in db:nrows("SELECT language FROM speech_settings WHERE id=1") do speechLanguage=row.language end
   for row in db:nrows("SELECT model FROM llm_settings WHERE id=1") do modelSetting, modelDraft = row.model, row.model end
@@ -1496,6 +1498,16 @@ end
 registerForEvent("onUpdate", function(dt)
   if hud then require("target_hud").update(dt,aimedId,describe,condition,TALK_RADIUS,groundIds) end
   clipClock = clipClock + dt
+  if not hud then world.micState=nil
+  elseif not pending and clipClock>=(world.micPoll or 0) then
+    world.micPoll=clipClock+1
+    local state="waiting"
+    for row in db:nrows("SELECT state FROM voice_service WHERE id=1 AND stamp BETWEEN strftime('%s','now')-8 AND strftime('%s','now')+1") do state=row.state end
+    if world.micState~=state then
+      world.micState,world.micSince=state,clipClock
+      trace.write("mic.service",state)
+    end
+  end
   trace.tick(dt)
   if restoreAge then
     local ok, err = pcall(restoreCompanion, dt)
@@ -1763,6 +1775,12 @@ registerForEvent("onUpdate", function(dt)
   end
 end)
 registerForEvent("onDraw", function()
+  if hud and not pending and world.micState and (overlayOpen or clipClock-world.micSince<5) then
+    local labels={ready="Голосовой ввод готов",waiting="Ожидаю голосовой сервис…",no_input="Микрофон недоступен",demo="Демо: голосовой ввод выключен"}
+    ImGui.Begin("Голос NightCityTalk",ImGuiWindowFlags.AlwaysAutoResize+ImGuiWindowFlags.NoTitleBar+ImGuiWindowFlags.NoInputs)
+    ImGui.TextWrapped(labels[world.micState] or "Ожидаю голосовой сервис…")
+    ImGui.End()
+  end
   if overlayOpen then
     ImGui.Begin("Настройки NightCityTalk")
     if proxy.readySystem() then

@@ -66,6 +66,7 @@ def attach(path):
       AnimationControllerComponent={ApplyFeature=function(_,group,feat)
         if group=="nct_speech" then jawLevel=feat.direction end
       end}
+      ImGuiWindowFlags={AlwaysAutoResize=1,NoTitleBar=2,NoInputs=4}
       ImGui={Begin=noop,End=noop,Text=noop,TextWrapped=function(s) table.insert(lines,s) end,
         InputText=function(label,_) if label=="Прохождение" then return slot else return prompt end end,
         Button=function(label) return label=="Отправить" and sending end}
@@ -97,6 +98,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     db, lua = attach(path)
     demo = service.Demo()
     g = lua.globals()
+    db.execute("INSERT OR REPLACE INTO voice_service VALUES(1,strftime('%s','now'),'ready')")
+    g.events.onUpdate(1.0)
+    g.events.onDraw()
+    assert "Голосовой ввод готов" in list(g.lines.values())
+    db.execute("UPDATE voice_service SET stamp=0")
+    g.events.onUpdate(1.1)
+    g.events.onDraw()
+    assert "Ожидаю голосовой сервис…" in list(g.lines.values())
     g.target, g.nativeBusy = "Viktor", True
     g.mic(True)
     g.pick()

@@ -462,7 +462,9 @@ class Alice:
                    "На вопрос о занятии отвечай от первого лица по текущему действию, меткам и реакции именно в этом наблюдении. Не достраивай цель движения из названия района, одежду не принимай за занятие. Если точное действие неизвестно, опиши известную часть, не отрицай наблюдение собеседника и не заявляй, что стоишь без дела. Отсутствие сведений о людях не означает, что ты один. Близость сама по себе не подтверждает совместное занятие. Не сохраняй текущую позу как постоянный факт.")
         system += (" На вопрос об окружении называй людей и организации из текущих записей «Рядом». "
                    "Если линия видимости неизвестна, можно сказать, кто находится поблизости. "
-                   "Свежие данные о местонахождении и выбранной цели важнее прежних реплик и памяти.")
+                   "Свежие данные о местонахождении и выбранной цели важнее прежних реплик и памяти. "
+                   "Называй только оружие, подтверждённое у тебя в текущих данных игры. Оружие в руках Ви принадлежит собеседнику. "
+                   "Если наличие другого ствола не подтверждено, не выдумывай модель и не подтверждай владение по памяти.")
         if "Манера общения:" in activity:
             system += (" Передай манеру банды в выборе слов, длине фраз и том, чего хочешь от разговора. "
                        "Отвечай от себя. На нейтральное приветствие можно ответить резко без угрозы. "
@@ -1017,7 +1019,19 @@ def main():
                        "WHERE status IN ('working','recording','recognizing','mic_stop','action_request','action_ack')")
             db.execute("UPDATE turns SET status='done',detail='Озвучка прервана.' WHERE status IN ('speaking','playable','playing')")
             print("Готово. Выберите NPC в игре.", flush=True)
+            db.execute("CREATE TABLE IF NOT EXISTS voice_service(id INTEGER PRIMARY KEY,stamp INTEGER,state TEXT)")
+            refresh=0
             while True:
+                if time.monotonic()>=refresh:
+                    state="demo" if args.demo else "ready"
+                    if not args.demo:
+                        try:
+                            import sounddevice as sd
+                            sd.check_input_settings(device=desktop.selected_input(sd),channels=1,dtype="int16",samplerate=16000)
+                        except Exception:
+                            state="no_input"
+                    db.execute("INSERT OR REPLACE INTO voice_service VALUES(1,?,?)",(int(time.time()),state))
+                    refresh=time.monotonic()+3
                 if not process_one(db, provider):
                     time.sleep(0.04)
 

@@ -103,6 +103,18 @@ local function syncAllegiance(s,player,phase)
     if senses then senses:ResetDetection(player:GetEntityID()) end
     trace.write("follow.playerThreatCleared",tostring(s.entityID.hash).." "..phase)
   end
+  if phase=="restore" or phase=="restorePending" then
+    local ready,context=s.ai:GetScriptContext()
+    if ready then
+      for _,key in ipairs({"CommandCombatTarget","CombatTarget"}) do
+        local target=ScriptExecutionContext.GetArgumentObject(context,key)
+        if target and target:GetEntityID().hash==player:GetEntityID().hash then
+          ScriptExecutionContext.SetArgumentObject(context,key,nil)
+          trace.write("follow.playerTargetCleared",key)
+        end
+      end
+    end
+  end
 end
 
 local function guardAllegiance(s,player,phase)
@@ -350,6 +362,12 @@ local function startNavigation(s, player, allowStreetRecovery)
 end
 local function perform(action, npc, finishingRise, turn, restoring)
   local s = session
+  local proxy=restoring and require("crowd_proxy").identity(npc)
+  if not s and proxy and proxy.mode then
+    local early={npc=npc,ai=npc:GetAIControllerComponent(),entityID=npc:GetEntityID(),previousAttitude=proxy.previousAttitude}
+    guardAllegiance(early,Game.GetPlayer(),"restorePending")
+    proxy.previousAttitude=early.previousAttitude
+  end
   local busy = interactions.questReason(npc,nil,s and s.entityID.hash==npc:GetEntityID().hash)
   if busy then return busy end
   if s and s.entityID.hash ~= npc:GetEntityID().hash then
@@ -372,6 +390,7 @@ local function perform(action, npc, finishingRise, turn, restoring)
     local ai = npc:GetAIControllerComponent()
     trace.write("follow.controllerRead", tostring(ai ~= nil))
     s = {npc=npc, ai=ai, home=npc:GetWorldPosition(), entityID=npc:GetEntityID()}
+    if proxy then s.previousAttitude=proxy.previousAttitude end
     assert(s.ai, "AI controller missing")
     session = s
     tracked = s.entityID.hash
@@ -747,6 +766,11 @@ local function monitor(s, seconds)
       s.defense.scenePaused = true
       return
     end
+    if require("crowd_proxy").identity(npc) then
+      if s.proxyScene~=busy then trace.write("follow.proxyScenePause",busy); s.proxyScene=busy end
+      guardAllegiance(s,player,"scene")
+      return
+    end
     if s.ride and s.ride.seated then
       if s.ride.scenePause~=busy then trace.write("ride.scenePause",busy); s.ride.scenePause=busy end
       return
@@ -757,6 +781,7 @@ local function monitor(s, seconds)
     return busy,nil,resumeAfterScene
   end
   guardAllegiance(s,player,"active")
+  s.proxyScene=nil
   if s.ride then s.ride.scenePause=nil end
   protectFromDespawn(s, seconds)
   local scenes = Game.GetSceneSystem():GetScriptInterface()
