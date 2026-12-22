@@ -424,6 +424,10 @@ local function perform(action, npc, finishingRise, turn, restoring)
     if s.defense.endedInScene then return "Здесь меня пока держит сцена." end
     return "После боя, Ви."
   end
+  if s.waitingForPath then
+    s.waitingForPath=nil
+    if action=="follow" then s.mode=nil end
+  end
   if s.mode == action then
     if action == "wait" and s.waitPending then return "Пытаюсь остановиться." end
     if action == "follow" and s.pendingFollow then return "Пока не получается пойти за тобой, Ви." end
@@ -985,6 +989,13 @@ local function monitor(s, seconds)
       tostring(s.entityID.hash), s.mode, distance(s.sample, pos), seconds))
   end
   s.sample = pos
+  if s.waitingForPath and s.mode=="follow" then
+    local goal=player:GetWorldPosition()
+    if distance(pos,goal)>8 or math.abs(pos.z-goal.z)>2 then return end
+    s.waitingForPath,s.mode=nil,nil
+    trace.write("follow.pathResume",tostring(s.entityID.hash))
+    return perform("follow",npc)
+  end
   if s.policy then
     local goal = player:GetWorldPosition()
     local gap = distance(pos, goal)
@@ -1015,6 +1026,12 @@ local function monitor(s, seconds)
     if combat then s.progressAge, s.progressOrigin = 0, pos end
     if not combat and (s.progressAge >= 10 or s.movement:IsPathfindingFailed()) then
       trace.write("follow.policyFailed", string.format("%s gap=%.1f noProgress=%.1f", tostring(s.entityID.hash), gap, s.progressAge))
+      if require("crowd_proxy").identity(npc) then
+        stop(s)
+        s.waitingForPath,s.pendingFollow=true,true
+        trace.write("follow.pathWaiting",tostring(s.entityID.hash))
+        return "Не могу пройти. Подожду здесь."
+      end
       M.release()
       return "Персонаж согласился, но не смог дойти до тебя.", npc
     end

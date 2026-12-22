@@ -1682,7 +1682,7 @@ boarding.execute("""
   package.loaded.interactions={canFight=function() return true end,hasTruce=function() return false end,
     inCombat=function() return true end,drawForDefense=function() shots=shots+1 end}
   Game.GetVehicleSystem=function() return {CanDriverShootInCarChase=function() return true end,
-    CanPassengersShootInCarChase=function() return true end} end
+    CanPassengersShootInCarChase=function() return false end} end
   player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end
   TargetTrackingExtension={IsThreatInThreatList=function(target,p) return target==enemy and p==player end}
   AIActionHelper={TryStartCombatWithTarget=function(n,t) return n==npc and t==enemy end}

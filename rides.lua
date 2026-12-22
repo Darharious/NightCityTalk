@@ -546,13 +546,14 @@ local function update(s, player, seconds, stop)
             data.isInstant,data.ignoreHLS=false,true
             evt.name,evt.data=CName.new("Mount"),data
             s.npc:QueueEvent(evt)
-            r.slot,r.confirmUntil=slot,r.age+12
+            r.slot,r.confirmUntil,r.mountEventAge=slot,r.age+12,r.age
           end
         end
         trace.write("ride.animatedMount",details.." requested="..tostring(r.confirmUntil~=nil))
       end
     end
-    if r.confirmUntil and r.age>r.confirmUntil and not r.finalBoard and speed<=1 and gap<=6
+    local atDoor = not r.asDriver and r.mountEventAge and r.age-r.mountEventAge>=5 and gap<=3
+    if r.confirmUntil and (atDoor or r.age>r.confirmUntil) and not r.finalBoard and speed<=1 and gap<=6
         and not EntityID.IsDefined(info.parentId) and available(vehicle,r.slot) then
       r.finalBoard=true
       local cmd=seatCommand(vehicle,r.slot,"AIMountCommand")
@@ -595,20 +596,24 @@ local function update(s, player, seconds, stop)
       local allowed
       if r.asDriver then allowed=vs:CanDriverShootInCarChase(r.id)
       else allowed=vs:CanPassengersShootInCarChase(r.id) end
-      if not allowed then return "seat restricted" end
+      local role=r.asDriver and "driver" or "passenger"
+      local seatInfo=role.." chaseAllowed="..tostring(allowed)
+      -- Chase permissions alone do not describe the target. Offer a real hostile to
+      -- the native combat AI and let the vehicle/weapon rules govern firing.
       for _,entry in ipairs(player:GetTargetTrackerComponent():GetHostileThreats(false) or {}) do
         local enemy=entry.entity
         if enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,s.npc) and not api.hasTruce(enemy)
             and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
-          if r.fireTarget~=enemy:GetEntityID().hash or not api.inCombat(s.npc) then
-            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then return "target rejected" end
+          if r.fireTarget~=enemy:GetEntityID().hash or (not api.inCombat(s.npc) and r.age>=(r.retryFireAt or 0)) then
+            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then return seatInfo.." target rejected" end
+            r.retryFireAt=r.age+9
             r.fireTarget=enemy:GetEntityID().hash
             api.drawForDefense(s.npc)
           end
-          return "native target="..tostring(r.fireTarget)
+          return seatInfo.." native target="..tostring(r.fireTarget)
         end
       end
-      return "no hostile target"
+      return seatInfo.." no hostile target"
     end)
     if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
   elseif not combat then r.fireTarget,r.fireStatus=nil,nil end
