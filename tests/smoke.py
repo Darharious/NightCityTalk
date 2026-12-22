@@ -542,6 +542,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     command("Идём", "follow")
     named = g.saveFacts[fact]
     assert db.execute("SELECT profile FROM companion_snapshots WHERE id=?", (named,)).fetchone()[0] == "npc:7:Абдул Сони"
+    lua.execute("""local button=ImGui.Button
+      ImGui.Button=function(label) return label=="Принудительно отпустить спутника" end
+      events.onOverlayOpen(); events.onDraw(); events.onOverlayClose()
+      ImGui.Button=button""")
+    assert g.saveFacts[fact]==0 and lua.eval('require("companion").mode()')=="inactive"
     g.actorName = "Житель Найт-Сити"
     for snapshot, expected in [(named, "follow"), (waiting, "wait"), (0, "inactive"), (following, "follow")]:
         g.handlers["PlayerPuppet.OnDetach"]()
@@ -1903,8 +1908,18 @@ boarding.execute("""
   package.loaded.interactions.vehicleWeapon=function() if armed then return "WeaponRight Wea_Rifle",gun end end
   Game.GetTargetingSystem=function() return {IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end} end
   enemy.GetWorldPosition=function() return {x=10} end
-  AIActionHelper.ShouldShootDirectlyAtTarget=function() return true end
-  AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and t==enemy) end}
+  local point={x=10,z=1.3}
+  gun.GetWorldPosition=function() return {} end
+  gun.GetWorldForward=function() return {} end
+  Matrix={GetTranslation=function(m) return m.translation end}
+  TargetComponentFilterType={Shooting=1}
+  Game.GetTargetingSystem=function() return {
+    IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end,
+    GetBestComponentOnTargetObject=function(_,start,forward,t,filter)
+      assert(t==enemy and filter==1); return {GetLocalToWorld=function() return {translation=point} end}
+    end} end
+  AIActionHelper.ShouldShootDirectlyAtTarget=function(_,_,pos) return pos==point end
+  AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and pos==point and t==enemy) end}
   local retries=0
   AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
   assert(ride.update(s,player,2) and retries==1 and shots==1)

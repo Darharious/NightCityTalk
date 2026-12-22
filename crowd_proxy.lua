@@ -237,6 +237,17 @@ function M.tick(dt,companion,onSwap)
   end
 end
 
+function M.hasCompanion()
+  return candidate~=nil and not candidate.retire
+end
+
+function M.dismiss()
+  if candidate then
+    candidate.retire=true
+    candidate.retryAt=nil
+  end
+end
+
 function M.shutdown()
   if candidate and not candidate.bound then remove(candidate) else M.reset() end
 end

@@ -1248,7 +1248,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.114 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.115 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1785,6 +1785,17 @@ registerForEvent("onDraw", function()
       end
     else
       ImGui.TextWrapped("Копия прохожего недоступна: проверьте Codeware и RED4ext. Используется обычное сопровождение.")
+    end
+    if hud and (companion.target() or proxy.hasCompanion() or Game.GetQuestsSystem():GetFactStr(companionFact)~=0)
+        and ImGui.Button("Принудительно отпустить спутника") then
+      if pending or playback or locked then cancelTurn("") end
+      Game.GetQuestsSystem():SetFactStr(companionFact,0)
+      restoreAge,stableActor,lastRestore,restoredIdentity=nil,nil,nil,nil
+      proxy.dismiss()
+      companion.release()
+      releaseCompanionLock()
+      status,visible="Сопровождение завершено.",true
+      trace.write("companion.forceDismiss","snapshot cleared")
     end
     if companion.target() then
       for _, seat in ipairs({{"Спереди справа","seat_front_right"},{"Сзади слева","seat_back_left"},{"Сзади справа","seat_back_right"}}) do

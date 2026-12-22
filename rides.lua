@@ -790,12 +790,20 @@ local function update(s, player, seconds, stop)
         info=info.." visibility="..(seen and "targeting" or visible and "senses" or "unconfirmed")
         local trigger=weapon:GetCurrentTriggerMode()
         if visible and trigger then
-          local pos=enemy:GetWorldPosition()
+          local ok=pcall(aimAt,s,r,enemy)
+          local targeting=Game.GetTargetingSystem()
+          local part=targeting:GetBestComponentOnTargetObject(weapon:GetWorldPosition(),weapon:GetWorldForward(),
+            enemy,TargetComponentFilterType.Shooting)
+          local pos=part and Matrix.GetTranslation(part:GetLocalToWorld())
+          if not pos then
+            local found,slot=AIActionHelper.GetTargetSlotPosition(enemy,CName.new("Head"))
+            if found then pos=slot end
+          end
+          if not pos then return info.." aim=no target point target="..tostring(id) end
           if AIActionHelper.ShouldShootDirectlyAtTarget(s.npc,weapon,pos) then
             AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),pos,enemy)
-            trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held)
+            trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held.." aim="..(part and "component" or "head"))
           else
-            local ok=pcall(aimAt,s,r,enemy)
             info=info.." aim=waiting bound="..tostring(ok and r.aimId==id)
           end
         end
