@@ -1638,9 +1638,12 @@ weapons.execute("""
   local ts={GetItemList=function() return true,{} end,
     GetItemInSlot=function(_,_,slot) if slot=="AttachmentSlots.WeaponLeft" then return left end end}
   Game={GetTransactionSystem=function() return ts end}
-  assert(not api.vehicleWeapon({}) and api.prepareVehicleWeapon({})=="no firearm in inventory snapshot")
+  local emptyNpc={GetRecordID=function() return 7 end}
+  TweakDBInterface={GetCharacterRecord=function() end}
+  assert(not api.vehicleWeapon(emptyNpc) and api.prepareVehicleWeapon(emptyNpc)=="no firearm in inventory snapshot")
   ts.GetItemList=function() return false end
-  assert(api.prepareVehicleWeapon({})=="inventory unavailable")
+  assert(api.prepareVehicleWeapon(emptyNpc)=="inventory unavailable")
+  assert(api.prepareVehicleWeapon({}):find("body lookup failed",1,true))
   left=rifle
   assert(api.vehicleWeapon({})=="WeaponLeft Wea_Rifle")
   left=nil
@@ -1655,11 +1658,21 @@ weapons.execute("""
       OnBodySlot=function() return {GetID=function() return "back" end} end}}
   end}
   ts.GetItemInSlot=function(_,n,slot) if slot=="back" then return body end end
-  TweakDBID.ToStringDEBUG=function(id) return id end
   ItemID={GetTDBID=function(id) return id end}; NewObject=function() return {} end
   assert(api.prepareVehicleWeapon(npc)=="inventory unavailable" and not cmd)
   body=rifle
   assert(api.prepareVehicleWeapon(npc)=="requested from body Wea_Rifle" and cmd.failIfItemNotFound)
+  npc.GetEntityID=function() return {hash=42} end
+  Game.FindEntityByID=function() end
+  ts.GetItemQuantity=function() return 1 end
+  local smg={GetID=function() return "Wea_SubmachineGun" end}
+  local nova={GetID=function() return "Wea_Revolver" end}
+  ts.GetItemList=function() return true,{smg,nova} end
+  local _,picked=api.confirm({kind="pickup",age=1,before=0,sourceCount=1,
+    drop={id=1,bag=true,item=nova:GetID(),name="Nova"}},npc)
+  assert(picked and api.prepareVehicleWeapon(npc)=="requested Wea_Revolver" and cmd.itemId==nova:GetID())
+  ts.GetItemList=function() return true,{smg} end
+  assert(api.prepareVehicleWeapon(npc)=="requested Wea_SubmachineGun")
 
 """)
 
@@ -1769,6 +1782,11 @@ boarding.execute("""
   local shots=0
   local enemy={IsNPC=function() return true end,IsActive=function() return true end,GetEntityID=function() return {hash=88} end}
   local armed,allyCombat=false,false
+  local combatRequests=0
+  NPCPuppet={ChangeHighLevelState=function(n,state)
+    assert(n==npc and state=="combat"); combatRequests=combatRequests+1
+  end}
+  gamedataNPCHighLevelState={Combat="combat"}
   npc.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {} end} end
   player.GetEntityID=function() return {hash=123} end
   package.loaded.interactions={canFight=function() return true end,hasTruce=function() return false end,
@@ -1806,7 +1824,12 @@ boarding.execute("""
   player.GetMountedVehicle=function() return car end
   player.IsInCombat=function() return true end
   s.ride={id=car:GetEntityID(),slot="passenger",age=0,seated=true}
+  gamedataNPCStanceState.VehicleWindow="window"; pose="window"
+  AIActionHelper.TryStartCombatWithTarget=function() return false end
+  package.loaded.interactions.threat=function(n,t) assert(n==npc and t==enemy); return true end
+  local before=combatRequests
   assert(ride.update(s,player,1) and s.ride.seated and shots==2 and #sent==6)
+  assert(combatRequests==before+1 and s.ride.fireStatus:find("viaCombat=tracker",1,true))
   player.IsInCombat=function() return false end
   player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {} end} end
   npc.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end

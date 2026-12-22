@@ -139,15 +139,21 @@ local firearms = {Wea_Handgun=true,Wea_Revolver=true,Wea_SubmachineGun=true,Wea_
 local function weaponKind(id)
   return attempt(function() return tostring(RPGManager.GetItemType(id)):match("Wea_[%w_]+") end)
 end
-local function inventory(npc,ranged)
+local pickedFirearms = {}
+local function inventory(npc,ranged,preferred)
   local read,listed,list=pcall(function() return Game.GetTransactionSystem():GetItemList(npc) end)
   if not read or not listed or not list then return nil,"inventory unavailable" end
+  local first
   for _,data in ipairs(list) do
     local id=attempt(function() return data:GetID() end)
     local kind=id and weaponKind(id)
-    if kind and kind~="Wea_Fists" and (not ranged or firearms[kind]) then return {id=id,kind=kind} end
+    if kind and kind~="Wea_Fists" and (not ranged or firearms[kind]) then
+      local weapon={id=id,kind=kind}
+      if not preferred or ItemID.GetTDBID(id)==preferred then return weapon end
+      first=first or weapon
+    end
   end
-  return nil,ranged and "no firearm in inventory snapshot" or "no inventory weapon"
+  return first,ranged and "no firearm in inventory snapshot" or "no inventory weapon"
 end
 
 local function equip(npc, weapon)
@@ -199,7 +205,7 @@ local function carriedFirearm(npc)
   local configured={}
   for _,entry in ipairs(entries) do
     local item=entry:Item()
-    if item then configured[#configured+1]=TweakDBID.ToStringDEBUG(item:GetID()) end
+    if item then configured[#configured+1]=tostring(item:GetID()) end
     local slot=entry:OnBodySlot()
     if slot then
       local actual=Game.GetTransactionSystem():GetItemInSlot(npc,slot:GetID())
@@ -217,13 +223,16 @@ function M.traceVehicleWeapon(npc,phase)
   trace.write("ride.weaponSnapshot",phase.." actor="..tostring(npc:GetEntityID().hash)
     .." held="..(M.vehicleWeapon(npc) or "unconfirmed").." inventory="..(listed and listed.kind or reason)
     .." body="..(ok and carried and carried.kind or "unconfirmed")
-    .." primary="..(ok and configured or "unavailable"))
+    .." primary="..(ok and configured or "unavailable")
+    ..(ok and "" or (" primaryError="..tostring(carried))))
 end
 
 function M.prepareVehicleWeapon(npc)
-  local weapon,reason=inventory(npc,true)
+  local actor=npc.GetEntityID and tostring(npc:GetEntityID().hash)
+  local weapon,reason=inventory(npc,true,pickedFirearms[actor])
   if not weapon then
     local ok,carried=pcall(carriedFirearm,npc)
+    if not ok then return reason.."; body lookup failed: "..tostring(carried) end
     if ok and carried then
       return equip(npc,carried) and ("requested from body "..carried.kind) or ("equip rejected "..carried.kind)
     end
@@ -440,6 +449,9 @@ function M.confirm(check, npc)
   end)
   if not ok then check.readError, confirmed = tostring(confirmed), nil end
   if confirmed or check.age >= (check.kind == "truce" and 10 or 5) then
+    if confirmed and check.kind=="pickup" and firearms[weaponKind(check.drop.item)] then
+      pickedFirearms[tostring(npc:GetEntityID().hash)]=ItemID.GetTDBID(check.drop.item)
+    end
     if check.kind == "truce" then M.endTruce(npc:GetEntityID()) end
     trace.write("interaction.confirm", check.kind .. " observed=" .. tostring(confirmed == true) ..
       " turn=" .. tostring(check.turn) .. (check.drop and (" item=" .. check.drop.name ..

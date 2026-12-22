@@ -377,8 +377,13 @@ function M.drive(s, player, stop, phrase, aimed, passenger)
   return "Сажусь за руль. Поедем, когда ты будешь в машине."
 end
 
+local function vehiclePose(npc)
+  local stance=npc:GetStanceStateFromBlackboard()
+  return stance~=nil and (stance==gamedataNPCStanceState.Vehicle or stance==gamedataNPCStanceState.VehicleWindow)
+end
+
 function M.restoreSeat(s,player)
-  if s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return false end
+  if not vehiclePose(s.npc) then return false end
   local info=Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
   if not EntityID.IsDefined(info.parentId) or not info.slotId or not info.slotId.id then return false end
   local car=Game.FindEntityByID(info.parentId)
@@ -412,22 +417,26 @@ local function vehicleEnemy(r,npc,player,api)
     local enemy=Game.FindEntityByID(r.attackerId)
     if eligible(enemy) then return enemy,"hit_"..r.victim end
   end
+  local first, source
   for _,owner in ipairs({npc,player}) do
     local tracker=owner:GetTargetTrackerComponent()
     for _,entry in ipairs(tracker and tracker:GetHostileThreats(false) or {}) do
       local enemy=entry.entity
       if eligible(enemy) and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,owner,false,true) then
-        return enemy,owner==npc and "companion" or "player"
+        local via=owner==npc and "companion" or "player"
+        if enemy:GetEntityID().hash==r.fireTarget then return enemy,via end
+        if not first then first,source=enemy,via end
       end
     end
   end
+  return first,source
 end
 
 local function update(s, player, seconds, stop)
   local car = player:GetMountedVehicle()
   local r = s.ride
   if not r and s.npc.GetStanceStateFromBlackboard and gamedataNPCStanceState
-      and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle then
+      and vehiclePose(s.npc) then
     if not M.restoreSeat(s,player) then s.awaitSeat=true; return true end
     stop(s)
     r=s.ride
@@ -456,7 +465,7 @@ local function update(s, player, seconds, stop)
       r.lastSlotReport=tostring(actual)
       trace.write("ride.slotPending","requested="..tostring(r.slot).." actual="..tostring(actual))
     end
-    if not actual or s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return true end
+    if not actual or not vehiclePose(s.npc) then return true end
     local ok,valid=pcall(function()
       local seats=TweakDBInterface.GetVehicleRecord(vehicle:GetRecordID()):VehDataPackage():VehSeatSet()
       for i=0,seats:GetVehSeatsCount()-1 do
@@ -490,12 +499,12 @@ local function update(s, player, seconds, stop)
   if r.exiting or left or (r.leaveRequested and math.abs(vehicle:GetCurrentSpeed())<=1) then
     if not seated then
       if r.exiting then
-        local vehiclePose=s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle
-        if vehiclePose or r.age<1.5 then
-          if vehiclePose and not r.poseLogged then
+        local inSeatPose=vehiclePose(s.npc)
+        if inSeatPose or r.age<1.5 then
+          if inSeatPose and not r.poseLogged then
             trace.write("ride.exitPending","seat free, vehicle pose"); r.poseLogged=true
           end
-          if vehiclePose and r.age>=8 and not r.poseRecovery then
+          if inSeatPose and r.age>=8 and not r.poseRecovery then
             r.poseRecovery=true
             local ws=Game.GetWorkspotSystem()
             if ws:IsActorInWorkspot(s.npc) then ws:StopNpcInWorkspot(s.npc) end
@@ -656,7 +665,7 @@ local function update(s, player, seconds, stop)
     end
     return true
   end
-  if not r.seated and s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then
+  if not r.seated and not vehiclePose(s.npc) then
     r.poseWait=(r.poseWait or 0)+seconds
     if r.poseWait>8 and math.abs(vehicle:GetCurrentSpeed())<=1 then
       trace.write("ride.poseMismatch",tostring(r.slot))
@@ -687,7 +696,7 @@ local function update(s, player, seconds, stop)
       else allowed=vs:CanPassengersShootInCarChase(r.id) end
       local info=role.." chaseAllowed="..tostring(allowed)
       local enemy,via=vehicleEnemy(r,s.npc,player,api)
-      if not enemy then return info.." no hostile target" end
+      if not enemy then r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
       local held=api.vehicleWeapon(s.npc)
       if not held and r.age>=(r.nextEquip or 0) then
@@ -697,11 +706,16 @@ local function update(s, player, seconds, stop)
       info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
       if r.fireTarget~=id or (held and held~=r.lastHeld) or
           (r.age>=(r.retryFireAt or 0) and (not r.fireAccepted or not api.inCombat(s.npc))) then
-        r.fireAccepted=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
+        local started=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
+        r.fireAccepted=started or api.threat(s.npc,enemy)
+        r.fireVia=started and "native" or (r.fireAccepted and "tracker" or "rejected")
+        if r.fireAccepted and not api.inCombat(s.npc) then
+          NPCPuppet.ChangeHighLevelState(s.npc,gamedataNPCHighLevelState.Combat)
+        end
         r.fireTarget,r.retryFireAt=id,r.age+6
       end
       r.lastHeld=held
-      return info..(r.fireAccepted and " target accepted" or " target rejected")
+      return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia).." stance="..tostring(s.npc:GetStanceStateFromBlackboard())
     end)
     if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
   elseif not defending then

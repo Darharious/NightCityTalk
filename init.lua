@@ -1246,7 +1246,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.102 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.105 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1270,7 +1270,10 @@ registerForEvent("onInit", function()
       if not source then return end
       local playerId = player:GetEntityID().hash
       if (companion.isDefending(source) or companion.rideState(source)) and victim:IsNPC() and victim:GetEntityID().hash~=source:GetEntityID().hash then
-        trace.write(companion.rideState(source) and "ride.hit" or "defense.hit", "source=" .. tostring(source:GetEntityID().hash) .. " target=" .. tostring(victim:GetEntityID().hash))
+        local attack=evt.hitEvent.attackData
+        local kind=read(function() return attack:GetAttackType() end)
+        local weapon=read(function() return RPGManager.GetItemType(attack:GetWeapon():GetItemID()) end)
+        trace.write(companion.rideState(source) and "ride.hit" or "defense.hit", "source=" .. tostring(source:GetEntityID().hash) .. " target=" .. tostring(victim:GetEntityID().hash) .. " attack=" .. tostring(kind) .. " weapon=" .. tostring(weapon))
       end
       if victim:GetEntityID().hash == playerId and source:IsNPC() then
         local ally=companion.target()
