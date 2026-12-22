@@ -133,17 +133,21 @@ local function stopPursuit(npc, player)
   trace.write("truce.resetOnce", tostring(npc:GetEntityID().hash))
 end
 
-local function inventory(npc)
-  return attempt(function()
-    local ok, list = Game.GetTransactionSystem():GetItemList(npc)
-    if not ok then return end
-    for _, data in ipairs(list) do
-      local id = data:GetID()
-      local itemType = attempt(function() return RPGManager.GetItemType(id) end)
-      local kind = tostring(itemType):match("Wea_[%w_]+")
-      if kind and kind ~= "Wea_Fists" then return {id=id, kind=kind} end
-    end
-  end)
+local firearms = {Wea_Handgun=true,Wea_Revolver=true,Wea_SubmachineGun=true,Wea_AssaultRifle=true,
+  Wea_Rifle=true,Wea_PrecisionRifle=true,Wea_SniperRifle=true,Wea_Shotgun=true,Wea_ShotgunDual=true,
+  Wea_LightMachineGun=true,Wea_HeavyMachineGun=true}
+local function weaponKind(id)
+  return attempt(function() return tostring(RPGManager.GetItemType(id)):match("Wea_[%w_]+") end)
+end
+local function inventory(npc,ranged)
+  local read,listed,list=pcall(function() return Game.GetTransactionSystem():GetItemList(npc) end)
+  if not read or not listed or not list then return nil,"inventory unavailable" end
+  for _,data in ipairs(list) do
+    local id=attempt(function() return data:GetID() end)
+    local kind=id and weaponKind(id)
+    if kind and kind~="Wea_Fists" and (not ranged or firearms[kind]) then return {id=id,kind=kind} end
+  end
+  return nil,ranged and "no firearm in inventory snapshot" or "no inventory weapon"
 end
 
 local function equip(npc, weapon)
@@ -168,6 +172,28 @@ function M.hasEquippedWeapon(npc)
   local held=M.activeWeapon(npc)
   local kind=held and attempt(function() return tostring(RPGManager.GetItemType(held:GetItemID())):match("Wea_%w+") end)
   return kind~=nil and kind~="Wea_Fists"
+end
+
+function M.vehicleWeapon(npc)
+  local function firearm(item)
+    local kind=item and attempt(function() return weaponKind(item:GetItemID()) end)
+    if firearms[kind] then return kind end
+  end
+  local kind=firearm(M.activeWeapon(npc))
+  if kind then return "active "..kind end
+  for _,slot in ipairs({"WeaponRight","WeaponLeft"}) do
+    local item=attempt(function()
+      return Game.GetTransactionSystem():GetItemInSlot(npc,TweakDBID.new("AttachmentSlots."..slot))
+    end)
+    kind=firearm(item)
+    if kind then return slot.." "..kind end
+  end
+end
+
+function M.prepareVehicleWeapon(npc)
+  local weapon,reason=inventory(npc,true)
+  if not weapon then return reason end
+  return equip(npc,weapon) and ("requested "..weapon.kind) or ("equip rejected "..weapon.kind)
 end
 
 function M.canTryDefense(npc)

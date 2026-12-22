@@ -1625,6 +1625,26 @@ hud.execute("""
   vision=0; tick(); assert(queries==1 and not visible)
 """)
 
+weapons = LuaRuntime()
+weapons.globals().package.path = str(ROOT / "?.lua") + ";" + weapons.globals().package.path
+weapons.execute("""
+  package.loaded.trace={write=function() end}
+  local api=require("interactions")
+  local left
+  local rifle={GetItemID=function() return "Wea_Rifle" end}
+  GameObject={GetActiveWeapon=function() end}
+  RPGManager={GetItemType=function(id) return id end}
+  TweakDBID={new=function(v) return v end}
+  local ts={GetItemList=function() return true,{} end,
+    GetItemInSlot=function(_,_,slot) if slot=="AttachmentSlots.WeaponLeft" then return left end end}
+  Game={GetTransactionSystem=function() return ts end}
+  assert(not api.vehicleWeapon({}) and api.prepareVehicleWeapon({})=="no firearm in inventory snapshot")
+  ts.GetItemList=function() return false end
+  assert(api.prepareVehicleWeapon({})=="inventory unavailable")
+  left=rifle
+  assert(api.vehicleWeapon({})=="WeaponLeft Wea_Rifle")
+""")
+
 boarding = LuaRuntime()
 boarding.globals().package.path = str(ROOT / "?.lua") + ";" + boarding.globals().package.path
 boarding.execute("""
@@ -1730,8 +1750,13 @@ boarding.execute("""
   assert(ride.update(s,player,1) and sent[3].targetPosition.x==45)
   local shots=0
   local enemy={IsNPC=function() return true end,IsActive=function() return true end,GetEntityID=function() return {hash=88} end}
+  local armed,allyCombat=false,false
+  npc.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {} end} end
+  player.GetEntityID=function() return {hash=123} end
   package.loaded.interactions={canFight=function() return true end,hasTruce=function() return false end,
-    inCombat=function() return true end,drawForDefense=function() shots=shots+1 end}
+    questReason=function() end,inCombat=function(n) return n~=npc or allyCombat end,
+    vehicleWeapon=function() return armed and "WeaponRight Wea_Rifle" or nil end,
+    prepareVehicleWeapon=function() shots=shots+1; return "requested Wea_Rifle" end}
   Game.GetVehicleSystem=function() return {CanDriverShootInCarChase=function() return true end,
     CanPassengersShootInCarChase=function() return false end} end
   player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end
@@ -1764,6 +1789,19 @@ boarding.execute("""
   player.IsInCombat=function() return true end
   s.ride={id=car:GetEntityID(),slot="passenger",age=0,seated=true}
   assert(ride.update(s,player,1) and s.ride.seated and shots==2 and #sent==6)
+  player.IsInCombat=function() return false end
+  player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {} end} end
+  npc.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end
+  TargetTrackingExtension.IsThreatInThreatList=function(target,owner) return target==enemy and owner==npc end
+  allyCombat,armed=true,true
+  local retries=0
+  AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
+  assert(ride.update(s,player,2) and retries==1 and shots==2)
+  assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
+  allyCombat=false
+  s.ride.attackerId,s.ride.hitUntil,s.ride.victim=enemy:GetEntityID(),s.ride.age+6,"companion"
+  Game.FindEntityByID=function(id) return id.hash==88 and enemy or car end
+  assert(ride.update(s,player,2) and s.ride.fireStatus:find("via=hit_companion",1,true))
   assert(ride.exitVehicle(s,player) and s.ride.leaveRequested)
   assert(ride.update(s,player,1) and s.ride.exitCommand and s.boardAttempt==42)
   mount=nil; pose="stand"

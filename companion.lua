@@ -517,11 +517,19 @@ function M.isDefending(npc)
 end
 function M.defend(attacker, reasonCode)
   local s, player = session, Game.GetPlayer()
-  if not s or s.ride or (s.mode ~= "follow" and s.mode ~= "wait") or s.dialogue then return end
+  if not s or (s.mode ~= "follow" and s.mode ~= "wait") or s.dialogue then return end
   if not attacker or not attacker:IsNPC() or not attacker:IsActive() then return end
   if interactions.hasTruce(attacker) or interactions.questReason(s.npc,nil,true) or interactions.questReason(attacker) then return end
   local id = attacker:GetEntityID().hash
   if id == s.entityID.hash or id == player:GetEntityID().hash then return end
+  if s.ride then
+    if s.ride.seated and (reasonCode==nil or reasonCode=="companionDamaged") then
+      s.ride.attackerId=attacker:GetEntityID()
+      s.ride.victim=reasonCode=="companionDamaged" and "companion" or "player"
+      s.ride.hitUntil=s.ride.age+6
+    end
+    return
+  end
   local capable=interactions.canFight(s.npc)
   local reason = distressed(s.npc)
   if reason ~= "Surrender" and (reason == "Flee" or reason == "Panic") and interactions.canFight(s.npc) then reason = nil end

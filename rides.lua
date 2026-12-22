@@ -396,6 +396,26 @@ function M.exitVehicle(s,player)
   return "Выхожу."
 end
 
+local function vehicleEnemy(r,npc,player,api)
+  local function eligible(enemy)
+    return enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,npc)
+      and not same(enemy,player) and not api.hasTruce(enemy) and not api.questReason(enemy)
+  end
+  if r.attackerId and r.age<=r.hitUntil then
+    local enemy=Game.FindEntityByID(r.attackerId)
+    if eligible(enemy) then return enemy,"hit_"..r.victim end
+  end
+  for _,owner in ipairs({npc,player}) do
+    local tracker=owner:GetTargetTrackerComponent()
+    for _,entry in ipairs(tracker and tracker:GetHostileThreats(false) or {}) do
+      local enemy=entry.entity
+      if eligible(enemy) and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,owner,false,true) then
+        return enemy,owner==npc and "companion" or "player"
+      end
+    end
+  end
+end
+
 local function update(s, player, seconds, stop)
   local car = player:GetMountedVehicle()
   local r = s.ride
@@ -644,38 +664,40 @@ local function update(s, player, seconds, stop)
   end
   if (r.asDriver or r.waitForPlayer) and not together and r.age > 60 then M.cancel(s); return false, true end
   local combat=player.IsInCombat and player:IsInCombat()
-  if together and combat and r.age>=(r.nextFire or 0) then
-    r.nextFire=r.age+3
+  local api=require("interactions")
+  local readCombat,npcCombat=pcall(api.inCombat,s.npc)
+  local defending=(together and combat) or (r.hitUntil and r.age<=r.hitUntil) or (readCombat and npcCombat)
+  if defending and r.age>=(r.nextFire or 0) then
+    r.nextFire=r.age+2
     local ok,result=pcall(function()
-      local api=require("interactions")
       if not api.canFight(s.npc) then return "no combat AI" end
+      local role=r.asDriver and "driver" or "passenger"
       local vs=Game.GetVehicleSystem()
       local allowed
       if r.asDriver then allowed=vs:CanDriverShootInCarChase(r.id)
       else allowed=vs:CanPassengersShootInCarChase(r.id) end
-      local role=r.asDriver and "driver" or "passenger"
-      local seatInfo=role.." chaseAllowed="..tostring(allowed)
-      -- Chase permissions alone do not describe the target. Offer a real hostile to
-      -- the native combat AI and let the vehicle/weapon rules govern firing.
-      for _,entry in ipairs(player:GetTargetTrackerComponent():GetHostileThreats(false) or {}) do
-        local enemy=entry.entity
-        if enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,s.npc) and not api.hasTruce(enemy)
-            and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
-          if r.fireTarget~=enemy:GetEntityID().hash or (not api.inCombat(s.npc) and r.age>=(r.retryFireAt or 0)) then
-            local prepared=api.drawForDefense(s.npc)
-            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then
-              return seatInfo.." target rejected weapon="..tostring(prepared)
-            end
-            r.retryFireAt=r.age+9
-            r.fireTarget=enemy:GetEntityID().hash
-          end
-          return seatInfo.." native target="..tostring(r.fireTarget)
-        end
+      local info=role.." chaseAllowed="..tostring(allowed)
+      local enemy,via=vehicleEnemy(r,s.npc,player,api)
+      if not enemy then return info.." no hostile target" end
+      local id=enemy:GetEntityID().hash
+      local held=api.vehicleWeapon(s.npc)
+      if not held and r.age>=(r.nextEquip or 0) then
+        r.weaponRequest=api.prepareVehicleWeapon(s.npc)
+        r.nextEquip=r.age+6
       end
-      return seatInfo.." no hostile target"
+      info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
+      if r.fireTarget~=id or (held and held~=r.lastHeld) or
+          (r.age>=(r.retryFireAt or 0) and (not r.fireAccepted or not api.inCombat(s.npc))) then
+        r.fireAccepted=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
+        r.fireTarget,r.retryFireAt=id,r.age+6
+      end
+      r.lastHeld=held
+      return info..(r.fireAccepted and " target accepted" or " target rejected")
     end)
     if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
-  elseif not combat then r.fireTarget,r.fireStatus=nil,nil end
+  elseif not defending then
+    r.fireTarget,r.fireStatus,r.lastHeld,r.nextEquip,r.weaponRequest=nil,nil,nil,nil,nil
+  end
   if r.asDriver and together then
     local ok,heat=pcall(function() return player:GetPreventionSystem():GetHeatStage() end)
     local stars=ok and (tonumber(tostring(heat):match("Heat_([0-5])")) or tonumber(heat))
