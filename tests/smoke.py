@@ -437,8 +437,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             if expected == "none":
                 assert answer == ("Я с тобой." if mode=="follow" else "Жду здесь, как договаривались.")
     lua.execute("actor.IsCharacterCivilian=function() return crowdActor==true end; actor.GetRecord=function() return {IsCrowd=function() return false end} end")
-    def command(phrase, action, decision=None, amount=None, expect_action=True):
-        phrase = (g.actorName or "Вик") + ", " + phrase
+    def command(phrase, action, decision=None, amount=None, expect_action=True, address_name=None):
+        phrase = (address_name or g.actorName or "Вик") + ", " + phrase
         g.prompt, g.sending = phrase, True
         g.pick()
         g.events.onDraw()
@@ -1317,10 +1317,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     lua.execute('pos={x=6,y=0,z=0}')
     command("Снова пойдём вместе", "follow")
     for i in range(28):
-        lua.execute(f"pos={{x=6,y={i%2},z=0}}")
+        lua.execute(f"pos={{x=36,y={i%2},z=0}}")
         g.events.onUpdate(0.5)
-    assert not g.activePolicy and g.saveFacts[fact] == 0 and not g.blocked
+    assert not g.activePolicy and g.saveFacts[fact] and lua.eval('require("companion").mode()=="follow"')
     assert g.interactionLookups == 0
+    lua.execute('pos={x=2,y=0,z=0}')
+    g.events.onUpdate(0.6)
+    assert "follow.pathResume" in Path(g.tracePath).read_text(encoding="utf-8")
+    command("возвращайся", "home", address_name="Напарник")
+    assert "via=companion_alias" in Path(g.tracePath).read_text(encoding="utf-8")
+    assert g.saveFacts[fact] == 0
     lua.execute('pos={x=2,y=0,z=0}')
     lua.execute("restoreMove()")
     g.crowdActor = False

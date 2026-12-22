@@ -407,12 +407,13 @@ local function update(s, player, seconds, stop)
   end
   if not r then
     if not car then s.boardAttempt = nil; return end
+    if player.IsInCombat and player:IsInCombat() then return end
     if s.boardAttempt == car:GetEntityID().hash or not driver(player) or mounted(s.npc) then return end
     if math.abs(car:GetCurrentSpeed()) > 1 then return end
     local slot = passengerSlot(car)
     if not slot then return end
     s.boardAttempt = car:GetEntityID().hash
-    if board(s, car, slot, nil, stop) then return true end
+    if board(s, car, slot, nil, stop) then s.ride.autoBoard=true; return true end
     return false, true
   end
   r.age = r.age + seconds
@@ -445,6 +446,12 @@ local function update(s, player, seconds, stop)
     trace.write("ride.actualSeat",tostring(actual))
   end
   local seated = linked and actual==r.slot
+  if r.autoBoard and not r.seated and not EntityID.IsDefined(info.parentId)
+      and player.IsInCombat and player:IsInCombat() then
+    trace.write("ride.autoBoardInterrupted","player in combat")
+    M.cancel(s)
+    return false,true
+  end
   if r.playerRequestAge then
     r.playerRequestAge=r.playerRequestAge+seconds
     if together or r.playerRequestAge>=6 then r.playerRequestAge=nil end
@@ -655,10 +662,12 @@ local function update(s, player, seconds, stop)
         if enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,s.npc) and not api.hasTruce(enemy)
             and api.inCombat(enemy) and TargetTrackingExtension.IsThreatInThreatList(enemy,player,false,true) then
           if r.fireTarget~=enemy:GetEntityID().hash or (not api.inCombat(s.npc) and r.age>=(r.retryFireAt or 0)) then
-            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then return seatInfo.." target rejected" end
+            local prepared=api.drawForDefense(s.npc)
+            if not AIActionHelper.TryStartCombatWithTarget(s.npc,enemy) then
+              return seatInfo.." target rejected weapon="..tostring(prepared)
+            end
             r.retryFireAt=r.age+9
             r.fireTarget=enemy:GetEntityID().hash
-            api.drawForDefense(s.npc)
           end
           return seatInfo.." native target="..tostring(r.fireTarget)
         end

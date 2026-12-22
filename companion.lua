@@ -533,7 +533,10 @@ function M.defend(attacker, reasonCode)
   end
   if Game.GetSceneSystem():GetScriptInterface():IsEntityInDialogue(s.entityID) then return end
   if distance(s.npc:GetWorldPosition(), player:GetWorldPosition()) > 35 then return end
-  if s.defense and s.defense.target == id then return true end
+  if s.defense and s.defense.target == id then
+    if reasonCode=="companionDamaged" then s.defense.selfDefense=true end
+    return true
+  end
   if s.defense and reasonCode ~= "order" then
     local current = Game.FindEntityByID(s.defense.entityID)
     if current and current:IsActive() and not interactions.hasTruce(current)
@@ -583,7 +586,7 @@ function M.defend(attacker, reasonCode)
     return AIActionHelper.SetCommandCombatTarget(context, attacker, false, 0)
   end)
   s.holsterAge, s.holsterRequested = nil, nil
-  s.defense = {retryArmed=not capable and not (ok and started), target=id, entityID=attacker:GetEntityID(), age=0, assigned=bound and assigned, retryWeapon=weaponMissing, addedThreat=known and not trackedBefore, ordered=reasonCode == "order"}
+  s.defense = {selfDefense=reasonCode=="companionDamaged",retryArmed=not capable and not (ok and started), target=id, entityID=attacker:GetEntityID(), age=0, assigned=bound and assigned, retryWeapon=weaponMissing, addedThreat=known and not trackedBefore, ordered=reasonCode == "order"}
   trace.write("defense.commandTarget", tostring(id) .. " assigned=" .. tostring(s.defense.assigned) ..
     (bound and "" or " error=" .. tostring(assigned)))
   trace.write("defense.start", "target=" .. tostring(id) .. " resume=" .. s.mode .. " via=" .. (reasonCode or "damage"))
@@ -712,6 +715,10 @@ local function monitor(s, seconds)
     if inPlayerCombat then d.sawPlayerCombat = true end
     local target = Game.FindEntityByID(d.entityID)
     local ended = not inPlayerCombat and (not d.ordered or d.sawPlayerCombat or not target or not target:IsActive())
+    if ended and d.selfDefense and target and target:IsActive() and interactions.inCombat(npc)
+        and not interactions.hasTruce(target) and TargetTrackingExtension.IsThreatInThreatList(target,npc,false,true) then
+      ended=false
+    end
     d.quietAge = ended and ((d.quietAge or 0) + seconds) or 0
     if d.quietAge >= 3 then
       if busy then
@@ -1034,15 +1041,11 @@ local function monitor(s, seconds)
     if combat then s.progressAge, s.progressOrigin = 0, pos end
     if not combat and (s.progressAge >= 10 or s.movement:IsPathfindingFailed()) then
       trace.write("follow.policyFailed", string.format("%s gap=%.1f noProgress=%.1f", tostring(s.entityID.hash), gap, s.progressAge))
-      if require("crowd_proxy").identity(npc) then
-        stop(s)
-        s.waitingForPath,s.pendingFollow=true,true
-        trace.write("follow.pathWaiting",tostring(s.entityID.hash))
-        s.pathEvent="path_blocked"
-        return
-      end
-      M.release()
-      return "Персонаж согласился, но не смог дойти до тебя.", npc
+      stop(s)
+      s.waitingForPath,s.pendingFollow=true,true
+      trace.write("follow.pathWaiting",tostring(s.entityID.hash))
+      s.pathEvent="path_blocked"
+      return
     end
     return
   end

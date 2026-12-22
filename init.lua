@@ -1138,6 +1138,13 @@ local function address(phrase, aim, voice)
     trace.write("turn.distance", string.format("%s id=%s via=%s distance_m=%.2f", item.name, key(item.entity:GetEntityID()), method, distance))
     return item, nil, method
   end
+  local direct = text:match("^ эй (%S+)") or opening
+  if direct=="напарник" or direct=="напарница" then
+    local ally=companion.target()
+    local recipient=ally and candidates[key(ally:GetEntityID())]
+    if recipient then return accept(recipient,"companion_alias") end
+    return nil,"Спутника нет рядом."
+  end
   local first, item = next(matches)
   if not first then
     local aimed, last = candidates[key(aim)], candidates[key(lastId)]
@@ -1239,7 +1246,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.99 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.100 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1272,6 +1279,9 @@ registerForEvent("onInit", function()
         end
         rememberCombat(source, "hit_v")
         if companion.target() then companion.defend(source) end
+      elseif companion.target() and victim:GetEntityID().hash==companion.target():GetEntityID().hash
+          and source:GetEntityID().hash~=playerId and source:IsNPC() then
+        companion.defend(source,"companionDamaged")
       elseif source:GetEntityID().hash == playerId and victim:IsNPC() then
         interactions.endTruce(victim:GetEntityID())
         rememberCombat(victim, "hit_npc")
