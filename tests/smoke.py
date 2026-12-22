@@ -1611,6 +1611,16 @@ boarding.execute("""
   EntityID={new=function() return {} end,IsDefined=function(id) return id~=nil end}
   MountingSlotId={new=function() return {} end}; NewObject=function() return {} end
   local player={GetMountedVehicle=function() end}
+  -- The passenger reaches the door at two seconds and the engine seats them later.
+  gap=3
+  local boardingPassenger={npc=npc,ai=ai,ride={id=car:GetEntityID(),slot="passenger",age=0,
+    waitForPlayer=true,seatCommand={}}}
+  gamedataNPCStanceState={Vehicle="vehicle"}
+  npc.GetStanceStateFromBlackboard=function() return mount and "vehicle" or "stand" end
+  assert(ride.update(boardingPassenger,player,2) and boardingPassenger.ride.seatCommand and not request)
+  assert(ride.update(boardingPassenger,player,3) and boardingPassenger.ride.seatCommand and not request)
+  mount={parentId=car:GetEntityID(),slotId={id="passenger"}}
+  assert(ride.update(boardingPassenger,player,1) and boardingPassenger.ride.seated)
   for _,slot in ipairs({"driver","passenger"}) do
     gap,mount,request=12,nil,nil
     gamedataNPCStanceState={Vehicle="vehicle"}
@@ -1618,7 +1628,7 @@ boarding.execute("""
     npc.QueueEvent=function(_,evt) assert(evt.name=="Mount"); request=evt end
     npc.GetStanceStateFromBlackboard=function() return mount and "vehicle" or "stand" end
     local s={npc=npc,ai=ai,entityID=npc:GetEntityID(),ride={id=car:GetEntityID(),slot=slot,
-      asDriver=slot=="driver",waitForPlayer=true,age=7,seatCommand={}}}
+      asDriver=slot=="driver",waitForPlayer=true,age=7,seatCommand={},boardGap=12,boardProgressAt=0}}
     assert(ride.update(s,player,1) and s.ride.approach and not request)
     gap=4
     assert(ride.update(s,player,1) and request and not s.ride.seated)

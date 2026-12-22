@@ -505,9 +505,20 @@ local function update(s, player, seconds, stop)
   if not seated then
     local gap=vehicleDistance(s.npc,vehicle)
     local speed=math.abs(vehicle:GetCurrentSpeed())
-    local state=r.seatCommand and tostring(s.ai:GetCommandState(r.seatCommand)) or "none"
+    local commandState=r.seatCommand and s.ai:GetCommandState(r.seatCommand)
+    local state=tostring(commandState or "none")
     local details=string.format("slot=%s distance=%.1fm speed=%.1f state=%s",tostring(r.slot),gap,speed,state)
     if state~=r.lastBoardState then trace.write("ride.boardState",details); r.lastBoardState=state end
+    -- Leave an active mount command in control while the passenger walks to the door
+    -- and during the door animation. Being close to the car is not a failure.
+    local pending = commandState and (commandState==AICommandState.Executing or commandState==AICommandState.Enqueued)
+    if pending and not r.asDriver and not r.approach and not r.directTried then
+      if not r.boardGap or gap<=r.boardGap-0.5 then
+        r.boardGap,r.boardProgressAt=gap,r.age
+      end
+      if r.age-r.boardProgressAt<8 and r.age<30 then return true end
+      trace.write("ride.boardStalled",details)
+    end
     if not r.seated and not EntityID.IsDefined(info.parentId) and not r.directTried and (r.age>=8 or (not r.asDriver and gap<=4 and r.age>=2)) and speed<=1 then
       if gap>6 and not r.approach then
         local cmd=NewObject("AIFollowTargetCommand")
