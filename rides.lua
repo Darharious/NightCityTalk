@@ -714,7 +714,16 @@ local function update(s, player, seconds, stop)
       local enemy,via=vehicleEnemy(r,s.npc,player,api)
       if not enemy then closeCombatWindow(s,r); r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
-      local held=api.vehicleWeapon(s.npc)
+      local held,weapon=api.vehicleWeapon(s.npc,r.asDriver)
+      if r.asDriver and not held then
+        closeCombatWindow(s,r)
+        r.fireTarget,r.fireAccepted=nil,nil
+        if r.age>=(r.nextEquip or 0) then
+          r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,true)
+          r.nextEquip=r.age+6
+        end
+        return info.." driving target="..tostring(id).." equip="..tostring(r.weaponRequest)
+      end
       if r.fireTarget~=id or (held and held~=r.lastHeld) or
           (r.age>=(r.retryFireAt or 0) and (not r.fireAccepted or not api.inCombat(s.npc))) then
         local started=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
@@ -744,6 +753,14 @@ local function update(s, player, seconds, stop)
         r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,atWindow)
         r.windowEquipAttempted=atWindow
         r.nextEquip=r.age+6
+      end
+      if atWindow and r.fireAccepted and weapon and weapon:IsAttached() and
+          Game.GetTargetingSystem():IsVisibleTarget(s.npc,enemy) then
+        local trigger=weapon:GetCurrentTriggerMode()
+        if trigger then
+          AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),enemy:GetWorldPosition(),enemy)
+          trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held)
+        end
       end
       info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
       return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia)

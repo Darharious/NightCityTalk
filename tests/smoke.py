@@ -1703,6 +1703,10 @@ weapons.execute("""
   assert(picked and api.prepareVehicleWeapon(npc)=="requested Wea_Revolver" and cmd.itemId==nova:GetID())
   ts.GetItemList=function() return true,{smg} end
   assert(api.prepareVehicleWeapon(npc)=="requested Wea_SubmachineGun")
+  assert(api.prepareVehicleWeapon(npc,{asDriver=true},true)=="no driver sidearm found")
+  ts.GetItemList=function() return true,{smg,nova} end
+  ts.AddItemToSlot=function(_,owner,slot,id) assert(owner==npc and id==nova:GetID()); return true end
+  assert(api.prepareVehicleWeapon(npc,{asDriver=true},true)=="window slot accepted Wea_Revolver")
 
 """)
 
@@ -1831,6 +1835,7 @@ boarding.execute("""
   player.IsInCombat=function() return true end
   assert(ride.update(s,player,1) and sent[4].ignoreTickets and not sent[4].targetPosition)
   assert(ride.update(s,player,1) and #sent==4 and shots==1 and s.ride.seated)
+  assert(combatRequests==0 and s.ride.fireStatus:find("driving target=",1,true))
   x=65
   assert(ride.update(s,player,1) and #sent==4)
   player.IsInCombat=function() return false end
@@ -1870,10 +1875,16 @@ boarding.execute("""
   TweakDBInterface={GetVehicleRecord=function(id) assert(id=="car"); return {
     VehDataPackage=function() return {WindowsRollDown=function() return true end} end} end}
   NPCPuppet.ChangeStanceState=function(n,state) assert(n==npc); pose=state end
+  local gun={IsAttached=function() return true end, GetCurrentTriggerMode=function() return {Type=function() return "auto" end} end}
+  package.loaded.interactions.vehicleWeapon=function() if armed then return "WeaponRight Wea_Rifle",gun end end
+  Game.GetTargetingSystem=function() return {IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end} end
+  enemy.GetWorldPosition=function() return {x=10} end
+  AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and t==enemy) end}
   local retries=0
   AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
   assert(ride.update(s,player,2) and retries==1 and shots==2)
   assert(pose=="window" and events["ride.windowCombat"])
+  assert(events["ride.fireRequest"])
   assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
   armed=false
   npc.GetTargetTrackerComponent=player.GetTargetTrackerComponent

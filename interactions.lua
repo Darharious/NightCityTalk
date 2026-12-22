@@ -139,15 +139,16 @@ local firearms = {Wea_Handgun=true,Wea_Revolver=true,Wea_SubmachineGun=true,Wea_
 local function weaponKind(id)
   return attempt(function() return tostring(RPGManager.GetItemType(id)):match("Wea_[%w_]+") end)
 end
+local sidearms={Wea_Handgun=true,Wea_Revolver=true}
 local pickedFirearms = {}
-local function inventory(npc,ranged,preferred)
+local function inventory(npc,ranged,preferred,driver)
   local read,listed,list=pcall(function() return Game.GetTransactionSystem():GetItemList(npc) end)
   if not read or not listed or not list then return nil,"inventory unavailable" end
   local first
   for _,data in ipairs(list) do
     local id=attempt(function() return data:GetID() end)
     local kind=id and weaponKind(id)
-    if kind and kind~="Wea_Fists" and (not ranged or firearms[kind]) then
+    if kind and kind~="Wea_Fists" and (not ranged or firearms[kind]) and (not driver or sidearms[kind]) then
       local weapon={id=id,kind=kind}
       if not preferred or ItemID.GetTDBID(id)==preferred then return weapon end
       first=first or weapon
@@ -180,24 +181,25 @@ function M.hasEquippedWeapon(npc)
   return kind~=nil and kind~="Wea_Fists"
 end
 
-function M.vehicleWeapon(npc)
+function M.vehicleWeapon(npc,driver)
   local function firearm(item)
     local kind=item and attempt(function() return weaponKind(item:GetItemID()) end)
-    if firearms[kind] then return kind end
+    if firearms[kind] and (not driver or sidearms[kind]) then return kind end
   end
-  local kind=firearm(M.activeWeapon(npc))
-  if kind then return "active "..kind end
+  local active=M.activeWeapon(npc)
+  local kind=firearm(active)
+  if kind then return "active "..kind,active end
   for _,slot in ipairs({"WeaponRight","WeaponLeft"}) do
     local item=attempt(function()
       return Game.GetTransactionSystem():GetItemInSlot(npc,TweakDBID.new("AttachmentSlots."..slot))
     end)
     kind=firearm(item)
-    if kind then return slot.." "..kind end
+    if kind then return slot.." "..kind,item end
   end
 end
 
 -- Some native loadouts keep the rifle in its body slot until combat starts.
-local function carriedFirearm(npc)
+local function carriedFirearm(npc,driver)
   local record=TweakDBInterface.GetCharacterRecord(npc:GetRecordID())
   local group=record and record:PrimaryEquipment()
   if not group then return nil,"no primary group" end
@@ -210,7 +212,7 @@ local function carriedFirearm(npc)
       if not fallback then
         local id=attempt(function() return ItemID.FromTDBID(item:GetID()) end)
         local kind=id and weaponKind(id)
-        if firearms[kind] then fallback={id=id,kind=kind,fromLoadout=true} end
+        if firearms[kind] and (not driver or sidearms[kind]) then fallback={id=id,kind=kind,fromLoadout=true} end
       end
     end
     local slot=entry:OnBodySlot()
@@ -218,7 +220,7 @@ local function carriedFirearm(npc)
       local actual=Game.GetTransactionSystem():GetItemInSlot(npc,slot:GetID())
       local id=actual and actual:GetItemID()
       local kind=id and weaponKind(id)
-      if firearms[kind] then return {id=id,kind=kind},table.concat(configured,",") end
+      if firearms[kind] and (not driver or sidearms[kind]) then return {id=id,kind=kind},table.concat(configured,",") end
     end
   end
   return nil,table.concat(configured,","),fallback
@@ -236,19 +238,28 @@ end
 
 function M.prepareVehicleWeapon(npc,ride,atWindow)
   local actor=npc.GetEntityID and tostring(npc:GetEntityID().hash)
-  local weapon,reason=inventory(npc,true,pickedFirearms[actor])
+  local driver=ride and ride.asDriver
+  local weapon,reason=inventory(npc,true,pickedFirearms[actor],driver)
   local fromBody=false
   if not weapon then
-    local ok,carried,_,fallback=pcall(carriedFirearm,npc)
+    local ok,carried,_,fallback=pcall(carriedFirearm,npc,driver)
     if not ok then return reason.."; body lookup failed: "..tostring(carried) end
     weapon=carried or (ride and fallback)
     fromBody=carried~=nil
   end
-  if not weapon then return reason end
+  if not weapon then return driver and "no driver sidearm found" or reason end
+  if driver and weapon.fromLoadout and not ride.loadoutRequested then
+    if not equip(npc,weapon) then return "driver loadout equip rejected "..weapon.kind end
+    ride.loadoutRequested=true
+    return "requested driver loadout "..weapon.kind
+  end
   if atWindow and ride then
     local ts=Game.GetTransactionSystem()
     local hand=TweakDBID.new("AttachmentSlots.WeaponRight")
-    if ts:GetItemInSlot(npc,hand) then return "right hand occupied" end
+    if ts:GetItemInSlot(npc,hand) then
+      if driver and equip(npc,weapon) then return "requested switch to "..weapon.kind end
+      return "right hand occupied"
+    end
     if ride.windowEquipResult then return ride.windowEquipResult end
     local accepted
     if fromBody then accepted=ts:ChangeItemToSlot(npc,hand,weapon.id)
