@@ -747,13 +747,17 @@ local function monitor(s, seconds)
       s.defense.scenePaused = true
       return
     end
-    if s.ride and s.ride.seated then return end
+    if s.ride and s.ride.seated then
+      if s.ride.scenePause~=busy then trace.write("ride.scenePause",busy); s.ride.scenePause=busy end
+      return
+    end
     local resumeAfterScene=not require("crowd_proxy").identity(npc)
     trace.write("follow.questRelease", tostring(s.entityID.hash) .. " " .. busy)
     M.release()
     return busy,nil,resumeAfterScene
   end
   guardAllegiance(s,player,"active")
+  if s.ride then s.ride.scenePause=nil end
   protectFromDespawn(s, seconds)
   local scenes = Game.GetSceneSystem():GetScriptInterface()
   if scenes:IsEntityInDialogue(npc:GetEntityID()) then

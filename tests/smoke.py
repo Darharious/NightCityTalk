@@ -1875,6 +1875,16 @@ boarding.execute("""
   assert(ride.update(s,player,2) and retries==1 and shots==2)
   assert(pose=="window" and events["ride.windowCombat"])
   assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
+  armed=false
+  npc.GetTargetTrackerComponent=player.GetTargetTrackerComponent
+  npc.GetAIControllerComponent=function() return {GetScriptContext=function() return true,77 end} end
+  ScriptExecutionContext={GetArgumentObject=function(ctx,key) assert(ctx==77 and key=="CombatTarget"); return enemy end}
+  package.loaded.interactions.prepareVehicleWeapon=function(n,r,window)
+    assert(n==npc and window); shots=shots+1; return "window slot accepted Wea_Rifle"
+  end
+  s.ride.nextEquip=s.ride.age+6
+  assert(ride.update(s,player,2) and shots==3 and s.ride.fireStatus:find("via=npc_combat_target",1,true))
+  armed=true
   allyCombat=false
   s.ride.attackerId,s.ride.hitUntil,s.ride.victim=enemy:GetEntityID(),s.ride.age+6,"companion"
   Game.FindEntityByID=function(id) return id.hash==88 and enemy or car end

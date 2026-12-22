@@ -429,6 +429,13 @@ local function vehicleEnemy(r,npc,player,api)
       end
     end
   end
+  if not first and api.inCombat(npc) and npc.GetAIControllerComponent then
+    local ready,context=npc:GetAIControllerComponent():GetScriptContext()
+    if ready then
+      local target=ScriptExecutionContext.GetArgumentObject(context,"CombatTarget")
+      if eligible(target) then return target,"npc_combat_target" end
+    end
+  end
   return first,source
 end
 
@@ -437,7 +444,7 @@ local function closeCombatWindow(s,r)
     NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.Vehicle)
   end
   r.windowRequested=nil
-  r.windowEquipResult=nil
+  r.windowEquipResult,r.windowEquipAttempted=nil,nil
 end
 
 local function update(s, player, seconds, stop)
@@ -708,12 +715,6 @@ local function update(s, player, seconds, stop)
       if not enemy then closeCombatWindow(s,r); r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
       local held=api.vehicleWeapon(s.npc)
-      if not held and r.age>=(r.nextEquip or 0) then
-        local atWindow=npcCombat==true and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow
-        r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,atWindow)
-        r.nextEquip=r.age+6
-      end
-      info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
       if r.fireTarget~=id or (held and held~=r.lastHeld) or
           (r.age>=(r.retryFireAt or 0) and (not r.fireAccepted or not api.inCombat(s.npc))) then
         local started=AIActionHelper.TryStartCombatWithTarget(s.npc,enemy)
@@ -738,6 +739,13 @@ local function update(s, player, seconds, stop)
           trace.write("ride.windowCombat",role.." requested target="..tostring(id))
         end
       end
+      local atWindow=npcCombat==true and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow
+      if not held and (r.age>=(r.nextEquip or 0) or (atWindow and not r.windowEquipAttempted)) then
+        r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,atWindow)
+        r.windowEquipAttempted=atWindow
+        r.nextEquip=r.age+6
+      end
+      info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
       return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia)
         .." npcCombat="..tostring(npcCombat).." windowsRollDown="..tostring(r.windowSupported)
         .." stance="..tostring(s.npc:GetStanceStateFromBlackboard())
