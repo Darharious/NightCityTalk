@@ -103,7 +103,7 @@ local function syncAllegiance(s,player,phase)
     if senses then senses:ResetDetection(player:GetEntityID()) end
     trace.write("follow.playerThreatCleared",tostring(s.entityID.hash).." "..phase)
   end
-  if phase=="restore" or phase=="restorePending" then
+  if s.ai and s.ai.GetScriptContext then
     local ready,context=s.ai:GetScriptContext()
     if ready then
       for _,key in ipairs({"CommandCombatTarget","CombatTarget"}) do

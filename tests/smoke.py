@@ -1892,12 +1892,17 @@ boarding.execute("""
   package.loaded.interactions.vehicleWeapon=function() if armed then return "WeaponRight Wea_Rifle",gun end end
   Game.GetTargetingSystem=function() return {IsVisibleTarget=function(_,who,t) return who==npc and t==enemy end} end
   enemy.GetWorldPosition=function() return {x=10} end
+  AIActionHelper.ShouldShootDirectlyAtTarget=function() return true end
   AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and t==enemy) end}
   local retries=0
   AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
   assert(ride.update(s,player,2) and retries==1 and shots==2)
   assert(pose=="window" and events["ride.windowCombat"])
   assert(events["ride.fireRequest"])
+  AIActionHelper.ShouldShootDirectlyAtTarget=function() return false end
+  events["ride.fireRequest"]=nil
+  assert(ride.update(s,player,2) and s.ride.fireStatus:find("aim=waiting",1,true) and not events["ride.fireRequest"])
+  AIActionHelper.ShouldShootDirectlyAtTarget=function() return true end
   assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
   armed=false
   npc.GetTargetTrackerComponent=player.GetTargetTrackerComponent

@@ -246,6 +246,18 @@ end
 function M.prepareVehicleWeapon(npc,ride,atWindow)
   local actor=npc.GetEntityID and tostring(npc:GetEntityID().hash)
   local driver=ride and ride.asDriver
+  if ride and ride.equipCommand then
+    local state=attempt(function() return npc:GetAIControllerComponent():GetCommandState(ride.equipCommand) end)
+    if state and (state==AICommandState.Executing or state==AICommandState.Enqueued) then
+      return "equip pending"
+    end
+    ride.equipCommand=nil
+  end
+  local function requestEquip(weapon)
+    local command=equip(npc,weapon)
+    if ride then ride.equipCommand=command end
+    return command
+  end
   local weapon,reason=inventory(npc,true,pickedFirearms[actor],driver)
   local fromBody=false
   if not weapon then
@@ -256,7 +268,7 @@ function M.prepareVehicleWeapon(npc,ride,atWindow)
   end
   if not weapon then return driver and "no driver sidearm found" or reason end
   if driver and weapon.fromLoadout and not ride.loadoutRequested then
-    if not equip(npc,weapon) then return "driver loadout equip rejected "..weapon.kind end
+    if not requestEquip(weapon) then return "driver loadout equip rejected "..weapon.kind end
     ride.loadoutRequested=true
     return "requested driver loadout "..weapon.kind
   end
@@ -264,7 +276,7 @@ function M.prepareVehicleWeapon(npc,ride,atWindow)
     local ts=Game.GetTransactionSystem()
     local hand=TweakDBID.new("AttachmentSlots.WeaponRight")
     if ts:GetItemInSlot(npc,hand) then
-      if driver and equip(npc,weapon) then return "requested switch to "..weapon.kind end
+      if driver and requestEquip(weapon) then return "requested switch to "..weapon.kind end
       return "right hand occupied"
     end
     if ride.windowEquipResult then return ride.windowEquipResult end
@@ -275,7 +287,7 @@ function M.prepareVehicleWeapon(npc,ride,atWindow)
     return ride.windowEquipResult
   end
   if weapon.fromLoadout and ride.loadoutRequested then return "awaiting loadout "..weapon.kind end
-  if not equip(npc,weapon) then return "equip rejected "..weapon.kind end
+  if not requestEquip(weapon) then return "equip rejected "..weapon.kind end
   if weapon.fromLoadout then ride.loadoutRequested=true end
   return "requested "..(fromBody and "from body " or weapon.fromLoadout and "from loadout " or "")..weapon.kind
 end

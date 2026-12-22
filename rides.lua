@@ -298,9 +298,27 @@ local function cancelCommand(ai, cmd)
   elseif state == AICommandState.Enqueued then ai:CancelCommand(cmd) end
 end
 
+-- Only release the aim target installed by this ride; scene commands own their targets.
+local function aimAt(s,r,enemy)
+  if not enemy and not r.aimId then return end
+  local ready,context=s.ai:GetScriptContext()
+  if not ready then return end
+  local current=ScriptExecutionContext.GetArgumentObject(context,"CommandCombatTarget")
+  if current and current:GetEntityID().hash~=r.aimId then return end
+  if enemy then
+    local id=enemy:GetEntityID().hash
+    if current and id==r.aimId then return end
+    if AIActionHelper.SetCommandCombatTarget(context,enemy,false,0) then r.aimId=id end
+  else
+    if current then ScriptExecutionContext.SetArgumentObject(context,"CommandCombatTarget",nil) end
+    r.aimId=nil
+  end
+end
+
 function M.cancel(s)
   local r = s.ride
   if not r then return end
+  pcall(aimAt,s,r,nil)
   s.ride = nil
   local ok, err = pcall(function()
     cancelCommand(s.ai, r.seatCommand)
@@ -440,6 +458,7 @@ local function vehicleEnemy(r,npc,player,api)
 end
 
 local function closeCombatWindow(s,r)
+  pcall(aimAt,s,r,nil)
   if r.windowRequested and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow then
     NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.Vehicle)
   end
@@ -509,8 +528,13 @@ local function update(s, player, seconds, stop)
   end
   if together then r.playerBoarded = true end
   r.playerAway = together and 0 or (r.playerAway or 0) + seconds
-  local left = r.playerAway >= 1.5 and (r.playerBoarded or (not r.asDriver and not r.waitForPlayer))
-      and math.abs(vehicle:GetCurrentSpeed()) <= 1
+  local playerLeft = r.playerAway >= 1.5 and (r.playerBoarded or (not r.asDriver and not r.waitForPlayer))
+  if playerLeft and r.driveCommand then
+    cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
+    r.driveCommand,r.destination,r.escape=nil,nil,nil
+    trace.write("ride.stopForExit",tostring(r.id.hash))
+  end
+  local left = playerLeft and math.abs(vehicle:GetCurrentSpeed()) <= 1
   if r.exiting or left or (r.leaveRequested and math.abs(vehicle:GetCurrentSpeed())<=1) then
     if seated then closeCombatWindow(s,r) end
     if not seated then
@@ -546,7 +570,11 @@ local function update(s, player, seconds, stop)
       r.exiting = r.exitCommand~=nil or requestExit(s.npc,vehicle,false)
       trace.write("ride.exit",r.exitCommand and "AIUnmountCommand accepted" or "facility")
       r.age = 0
-      if not r.exiting then M.cancel(s); return false, true end
+      if not r.exiting then
+        -- Keep the seat until the facility confirms the unmount, including on retry.
+        trace.write("ride.exitPending","unmount rejected; retry scheduled")
+        r.exiting=true
+      end
     elseif r.age > 8 and not r.exitRecovery and math.abs(vehicle:GetCurrentSpeed()) <= 1 then
       r.exitRecovery = true
       cancelCommand(s.ai,r.exitCommand)
@@ -714,6 +742,7 @@ local function update(s, player, seconds, stop)
       local enemy,via=vehicleEnemy(r,s.npc,player,api)
       if not enemy then closeCombatWindow(s,r); r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
+      if r.aimId and r.aimId~=id then aimAt(s,r,nil) end
       local held,weapon=api.vehicleWeapon(s.npc,r.asDriver)
       if r.asDriver and not held then
         closeCombatWindow(s,r)
@@ -761,8 +790,14 @@ local function update(s, player, seconds, stop)
         info=info.." visibility="..(seen and "targeting" or visible and "senses" or "unconfirmed")
         local trigger=weapon:GetCurrentTriggerMode()
         if visible and trigger then
-          AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),enemy:GetWorldPosition(),enemy)
-          trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held)
+          local pos=enemy:GetWorldPosition()
+          if AIActionHelper.ShouldShootDirectlyAtTarget(s.npc,weapon,pos) then
+            AIWeapon.Fire(s.npc,weapon,r.age,1.0,trigger:Type(),pos,enemy)
+            trace.write("ride.fireRequest",role.." target="..tostring(id).." weapon="..held)
+          else
+            local ok=pcall(aimAt,s,r,enemy)
+            info=info.." aim=waiting bound="..tostring(ok and r.aimId==id)
+          end
         end
       end
       info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")

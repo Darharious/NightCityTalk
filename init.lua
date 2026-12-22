@@ -392,7 +392,7 @@ local speechLanguage = "ru-RU"
 -- The save contains an immutable SQLite row number. Later commands must never
 -- change the snapshot referenced by an earlier save.
 local companionFact = "nightcitytalk_companion_snapshot"
-local restoreAge, stableActor = 0, nil
+local restoreAge, stableActor = 2, nil
 local lastRestore, restoredIdentity
 local function saveCompanion(action, npc, before)
   local quests = Game.GetQuestsSystem()
@@ -1248,7 +1248,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.112 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.113 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1315,7 +1315,7 @@ registerForEvent("onInit", function()
     attachedIds, restoreAge, stableActor, lastRestore = {}, nil, nil, nil
   end)
   Observe("PlayerPuppet", "OnGameAttached", function()
-    restoreAge, stableActor = 0, nil
+    restoreAge, stableActor = 2, nil
   end)
   for _, name in ipairs({"OnDetach", "OnGameAttached"}) do
     local event = name
