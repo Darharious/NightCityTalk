@@ -159,7 +159,7 @@ end
 local function equip(npc, weapon)
   local cmd = NewObject("AIEquipCommand")
   cmd.slotId, cmd.itemId = TweakDBID.new("AttachmentSlots.WeaponRight"), ItemID.GetTDBID(weapon.id)
-  cmd.failIfItemNotFound = true
+  cmd.failIfItemNotFound = not weapon.fromLoadout
   if npc:GetAIControllerComponent():SendCommand(cmd) then return cmd end
 end
 
@@ -202,10 +202,17 @@ local function carriedFirearm(npc)
   local group=record and record:PrimaryEquipment()
   if not group then return nil,"no primary group" end
   local entries=AIActionTransactionSystem.CalculateEquipmentItems(npc,group,-1)
-  local configured={}
+  local configured, fallback={},nil
   for _,entry in ipairs(entries) do
     local item=entry:Item()
-    if item then configured[#configured+1]=tostring(item:GetID()) end
+    if item then
+      configured[#configured+1]=tostring(item:GetID())
+      if not fallback then
+        local id=attempt(function() return ItemID.FromTDBID(item:GetID()) end)
+        local kind=id and weaponKind(id)
+        if firearms[kind] then fallback={id=id,kind=kind,fromLoadout=true} end
+      end
+    end
     local slot=entry:OnBodySlot()
     if slot then
       local actual=Game.GetTransactionSystem():GetItemInSlot(npc,slot:GetID())
@@ -214,7 +221,7 @@ local function carriedFirearm(npc)
       if firearms[kind] then return {id=id,kind=kind},table.concat(configured,",") end
     end
   end
-  return nil,table.concat(configured,",")
+  return nil,table.concat(configured,","),fallback
 end
 
 function M.traceVehicleWeapon(npc,phase)
@@ -227,14 +234,22 @@ function M.traceVehicleWeapon(npc,phase)
     ..(ok and "" or (" primaryError="..tostring(carried))))
 end
 
-function M.prepareVehicleWeapon(npc)
+function M.prepareVehicleWeapon(npc,ride)
   local actor=npc.GetEntityID and tostring(npc:GetEntityID().hash)
   local weapon,reason=inventory(npc,true,pickedFirearms[actor])
   if not weapon then
-    local ok,carried=pcall(carriedFirearm,npc)
+    local ok,carried,_,fallback=pcall(carriedFirearm,npc)
     if not ok then return reason.."; body lookup failed: "..tostring(carried) end
     if ok and carried then
       return equip(npc,carried) and ("requested from body "..carried.kind) or ("equip rejected "..carried.kind)
+    end
+    if fallback and ride then
+      if ride.loadoutRequested then return "awaiting loadout "..fallback.kind end
+      if equip(npc,fallback) then
+        ride.loadoutRequested=true
+        return "requested from loadout "..fallback.kind
+      end
+      return "loadout equip rejected "..fallback.kind
     end
   end
   if not weapon then return reason end

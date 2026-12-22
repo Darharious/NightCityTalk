@@ -1168,6 +1168,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     command("Возвращайся", "home")
     with patch.object(cloud,"complete",return_value={"action":"drive","quote":"куда едем"}):
         assert cloud.intent("куда едем товарищ полицейский","follow")=="none"
+    for phrase,scope,expected in (("веди аккуратнее а то все столбы собрала","start_route","none"),
+                                  ("аккуратнее води аккуратнее","take_wheel","none"),
+                                  ("садись за руль","take_wheel","drive"),
+                                  ("поехали к метке","start_route","drive")):
+        with patch.object(cloud,"complete",return_value={"action":"drive","quote":phrase,"drive_scope":scope}):
+            assert cloud.intent(phrase,"follow")==expected
     for phrase in ("Не хочешь пойти с одного чижика скальп снять?", "Я не предлагаю тебе нападать"):
         with patch.object(cloud, "complete", return_value={"action":"attack_target","quote":phrase,"combat_scope":"third_party_now"}):
             assert cloud.intent(phrase, "follow") == "none"
@@ -1662,6 +1668,12 @@ weapons.execute("""
   assert(api.prepareVehicleWeapon(npc)=="inventory unavailable" and not cmd)
   body=rifle
   assert(api.prepareVehicleWeapon(npc)=="requested from body Wea_Rifle" and cmd.failIfItemNotFound)
+  body=nil
+  ItemID.FromTDBID=function(record) assert(record=="rifle"); return "Wea_Rifle" end
+  local ride={}
+  assert(api.prepareVehicleWeapon(npc,ride)=="requested from loadout Wea_Rifle" and not cmd.failIfItemNotFound)
+  cmd=nil
+  assert(api.prepareVehicleWeapon(npc,ride)=="awaiting loadout Wea_Rifle" and not cmd)
   npc.GetEntityID=function() return {hash=42} end
   Game.FindEntityByID=function() end
   ts.GetItemQuantity=function() return 1 end

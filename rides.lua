@@ -700,7 +700,7 @@ local function update(s, player, seconds, stop)
       local id=enemy:GetEntityID().hash
       local held=api.vehicleWeapon(s.npc)
       if not held and r.age>=(r.nextEquip or 0) then
-        r.weaponRequest=api.prepareVehicleWeapon(s.npc)
+        r.weaponRequest=api.prepareVehicleWeapon(s.npc,r)
         r.nextEquip=r.age+6
       end
       info=info.." target="..tostring(id).." via="..via.." held="..(held or "unconfirmed").." equip="..(r.weaponRequest or "none")
