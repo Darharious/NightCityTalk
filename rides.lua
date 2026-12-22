@@ -778,7 +778,7 @@ local function update(s, player, seconds, stop)
         end
       end
       local atWindow=npcCombat==true and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow
-      if not held and (r.age>=(r.nextEquip or 0) or (atWindow and not r.windowEquipAttempted)) then
+      if not held and atWindow and (not r.windowEquipAttempted or r.age>=(r.nextEquip or 0)) then
         r.weaponRequest=api.prepareVehicleWeapon(s.npc,r,atWindow)
         r.windowEquipAttempted=atWindow
         r.nextEquip=r.age+6

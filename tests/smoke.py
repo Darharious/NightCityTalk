@@ -1705,6 +1705,17 @@ weapons.execute("""
   end
   assert(api.prepareVehicleWeapon(npc,ride,true)=="window slot accepted Wea_Rifle")
   assert(api.prepareVehicleWeapon(npc,ride,true)=="window slot accepted Wea_Rifle" and placements==1)
+  -- A stock weapon may exist only in the character record until the first draw.
+  local quantity,grants=0,0
+  ts.GetItemQuantity=function() return quantity end
+  ts.GiveItem=function(_,owner,id,count)
+    assert(owner==npc and id=="Wea_Rifle" and count==1); quantity=1; grants=grants+1; return true
+  end
+  ts.GetItemList=function() return true,quantity==0 and {} or {{GetID=function() return "Wea_Rifle" end}} end
+  ts.AddItemToSlot=function() return quantity==1 end
+  local passenger={}
+  assert(api.prepareVehicleWeapon(npc,passenger,true)=="window slot accepted Wea_Rifle")
+  assert(api.prepareVehicleWeapon(npc,passenger,true)=="window slot accepted Wea_Rifle" and grants==1)
   npc.GetEntityID=function() return {hash=42} end
   Game.FindEntityByID=function() end
   ts.GetItemQuantity=function() return 1 end
@@ -1876,7 +1887,7 @@ boarding.execute("""
   AIActionHelper.TryStartCombatWithTarget=function() return false end
   package.loaded.interactions.threat=function(n,t) assert(n==npc and t==enemy); return true end
   local before=combatRequests
-  assert(ride.update(s,player,1) and s.ride.seated and shots==2 and #sent==6)
+  assert(ride.update(s,player,1) and s.ride.seated and shots==1 and #sent==6)
   assert(combatRequests==before+1 and s.ride.fireStatus:find("viaCombat=tracker",1,true))
   player.IsInCombat=function() return false end
   player.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {} end} end
@@ -1896,7 +1907,7 @@ boarding.execute("""
   AIWeapon={Fire=function(who,w,time,coeff,mode,pos,t) assert(who==npc and w==gun and mode=="auto" and t==enemy) end}
   local retries=0
   AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
-  assert(ride.update(s,player,2) and retries==1 and shots==2)
+  assert(ride.update(s,player,2) and retries==1 and shots==1)
   assert(pose=="window" and events["ride.windowCombat"])
   assert(events["ride.fireRequest"])
   AIActionHelper.ShouldShootDirectlyAtTarget=function() return false end
@@ -1912,7 +1923,7 @@ boarding.execute("""
     assert(n==npc and window); shots=shots+1; return "window slot accepted Wea_Rifle"
   end
   s.ride.nextEquip=s.ride.age+6
-  assert(ride.update(s,player,2) and shots==3 and s.ride.fireStatus:find("via=npc_combat_target",1,true))
+  assert(ride.update(s,player,2) and shots==2 and s.ride.fireStatus:find("via=npc_combat_target",1,true))
   package.loaded.interactions.questReason=function(actor,ambient) if actor==enemy and not ambient then return "background scene" end end
   armed=true
   allyCombat=false

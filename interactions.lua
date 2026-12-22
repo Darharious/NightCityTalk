@@ -283,6 +283,15 @@ function M.prepareVehicleWeapon(npc,ride,atWindow)
     local accepted
     if fromBody then accepted=ts:ChangeItemToSlot(npc,hand,weapon.id)
     else accepted=ts:AddItemToSlot(npc,hand,weapon.id,true) end
+    if not accepted and not driver and weapon.fromLoadout and ts:GetItemQuantity(npc,weapon.id)==0
+        and not ride.loadoutGranted and ts:GiveItem(npc,weapon.id,1) then
+      ride.loadoutGranted=true
+      local record=ItemID.GetTDBID(weapon.id)
+      local granted=inventory(npc,true,record)
+      if granted and ItemID.GetTDBID(granted.id)==record and not ts:GetItemInSlot(npc,hand) then
+        accepted=ts:AddItemToSlot(npc,hand,granted.id,true)
+      end
+    end
     ride.windowEquipResult=(accepted and "window slot accepted " or "window slot rejected ")..weapon.kind
     return ride.windowEquipResult
   end
