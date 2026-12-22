@@ -856,7 +856,11 @@ def process_one(db, provider):
                 action = "none"
                 event = row["detail"]
                 trace("world.reaction", change=event)
+                path_event = event.split(" ", 1)[0]
                 if isinstance(provider, Demo):
+                    if path_event in ("path_blocked", "path_reunited"):
+                        db.execute("UPDATE turns SET status='done',detail='' WHERE id=? AND status='working'", (ident,))
+                        return True
                     answer = "Вижу, обстановка изменилась."
                 else:
                     name, persona, _ = character(row["npc"])
@@ -864,6 +868,10 @@ def process_one(db, provider):
                                     "Сам первым произнеси одну короткую естественную реплику по-русски о только что "
                                     "случившемся. Учитывай настроение и характер. Никто не задавал вопроса. "
                                     "Не выдумывай причину розыска, победу или противника. Верни JSON с полем reply.")
+                    if path_event == "path_blocked":
+                        instructions += " Маршрут недоступен. Своими словами объясни, что не можешь пройти за собеседником и подождёшь здесь."
+                    elif path_event == "path_reunited":
+                        instructions += " Собеседник вернулся к тебе после разлуки. Поинтересуйся, как у него всё прошло. Ты не знаешь, что происходило в твоё отсутствие."
                     result = provider.complete([{"role":"system","content":instructions},
                                                 {"role":"user","content":f"Игровое событие: {event} Наблюдения: {activity}"}], 0.6, 250)
                     answer = result.get("reply")

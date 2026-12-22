@@ -721,6 +721,29 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     assert service.process_one(db,demo)
     g.events.onUpdate(0.25)
     lua.execute("""
+      local comp=require("companion")
+      savedPathRead,savedPathAck=comp.pathEvent,comp.pathEventSubmitted
+      comp.pathEvent=function() return testPathEvent end
+      comp.pathEventSubmitted=function(event) assert(event==testPathEvent); testPathEvent=nil end
+    """)
+    for event_name, instruction, reply in (
+        ("path_blocked","подождёшь здесь","Дальше не пройду. Дождусь тебя у лестницы."),
+        ("path_reunited","как у него всё прошло","Ну как ты там?")):
+        g.testPathEvent=event_name
+        advance_world(8)
+        row=db.execute("SELECT id,detail FROM turns WHERE status='world_event'").fetchone()
+        assert row and row["detail"]==event_name and g.testPathEvent is None
+        with (patch.object(cloud,"complete",return_value={"reply":reply}) as llm,
+              patch.object(cloud,"speak",return_value=(b"",16000)),
+              patch.object(service,"play_voice",return_value=True)):
+            assert service.process_one(db,cloud)
+            assert instruction in llm.call_args.args[0][0]["content"]
+        g.events.onUpdate(0.25)
+        assert g.caption==reply
+        advance_world(6)
+        assert world_count()==0
+    lua.execute('local c=require("companion"); c.pathEvent,c.pathEventSubmitted=savedPathRead,savedPathAck')
+    lua.execute("""
       local player=Game.GetPlayer()
       player.GetPreventionSystem,player.IsInCombat=oldHeat,oldCombat
       local comp=require("companion")

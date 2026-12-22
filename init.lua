@@ -1227,7 +1227,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.97 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.98 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1429,6 +1429,8 @@ local function observeWorld(dt)
   if combat~=nil and world.combat~=nil and combat~=world.combat then
     changes[#changes+1]=combat and "Собеседник вступил в бой." or "Собеседник вышел из боя."
   else world.combat=combat end
+  local path=companion.pathEvent()
+  if path then table.insert(changes,1,path) end
   local change=table.concat(changes," ")
   if change=="" then world.change=nil; return end
   if change~=world.change then
@@ -1442,7 +1444,7 @@ local function observeWorld(dt)
     end
     return
   end
-  if clipClock-world.since>15 then
+  if not path and clipClock-world.since>15 then
     world.heat,world.combat,world.change=heat,combat,nil
     trace.write("world.expired",id)
     return
@@ -1450,7 +1452,7 @@ local function observeWorld(dt)
   if clipClock-world.since<1 or clipClock<(world.nextSpeech or 0) or pending or voiceHeld or playback or locked
       or overlayOpen or not hud or nativeDialogue(npc) then return end
   local a,b=npc:GetWorldPosition(),player:GetWorldPosition()
-  if (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2>TALK_RADIUS^2 then return end
+  if not path and (a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2>TALK_RADIUS^2 then return end
   local item=describe(npc)
   local reason,down=condition(npc)
   if reason or down or conversationReason(item) then return end
@@ -1459,6 +1461,7 @@ local function observeWorld(dt)
       quote(campaign)..","..quote(item.id)..",'','world_event',"..quote(change)..","..gender..","..activity..","..quote(traceRun)..")")~=0 then return end
   selected,pending,answer,lockAge=item,db:last_insert_rowid(),"",0
   eventTurn=pending
+  if path then companion.pathEventSubmitted(path) end
   world.heat,world.combat,world.change,world.nextSpeech=heat,combat,nil,clipClock+5
   trace.write("world.submitted",pending.." "..id.." "..change)
 end

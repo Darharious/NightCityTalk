@@ -176,6 +176,12 @@ function M.mode(npc)
   if npc and session and npc:GetEntityID().hash ~= session.entityID.hash then return "inactive" end
   return session and session.mode or "inactive"
 end
+function M.pathEvent()
+  return session and session.pathEvent
+end
+function M.pathEventSubmitted(event)
+  if session and session.pathEvent==event then session.pathEvent=nil end
+end
 function M.rideState(npc)
   local s=session
   if s and s.ride and s.ride.seated and s.entityID.hash==npc:GetEntityID().hash then
@@ -425,7 +431,7 @@ local function perform(action, npc, finishingRise, turn, restoring)
     return "После боя, Ви."
   end
   if s.waitingForPath then
-    s.waitingForPath=nil
+    s.waitingForPath,s.pathEvent=nil,nil
     if action=="follow" then s.mode=nil end
   end
   if s.mode == action then
@@ -994,7 +1000,9 @@ local function monitor(s, seconds)
     if distance(pos,goal)>8 or math.abs(pos.z-goal.z)>2 then return end
     s.waitingForPath,s.mode=nil,nil
     trace.write("follow.pathResume",tostring(s.entityID.hash))
-    return perform("follow",npc)
+    s.pathEvent="path_reunited"
+    perform("follow",npc)
+    return
   end
   if s.policy then
     local goal = player:GetWorldPosition()
@@ -1030,7 +1038,8 @@ local function monitor(s, seconds)
         stop(s)
         s.waitingForPath,s.pendingFollow=true,true
         trace.write("follow.pathWaiting",tostring(s.entityID.hash))
-        return "Не могу пройти. Подожду здесь."
+        s.pathEvent="path_blocked"
+        return
       end
       M.release()
       return "Персонаж согласился, но не смог дойти до тебя.", npc
