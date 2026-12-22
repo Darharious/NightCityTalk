@@ -409,13 +409,13 @@ function M.exitVehicle(s,player)
 end
 
 local function vehicleEnemy(r,npc,player,api)
-  local function eligible(enemy)
+  local function eligible(enemy,direct)
     return enemy and enemy:IsNPC() and enemy:IsActive() and not same(enemy,npc)
-      and not same(enemy,player) and not api.hasTruce(enemy) and not api.questReason(enemy)
+      and not same(enemy,player) and not api.hasTruce(enemy) and not api.questReason(enemy,direct and not enemy.m_markAsQuest)
   end
   if r.attackerId and r.age<=r.hitUntil then
     local enemy=Game.FindEntityByID(r.attackerId)
-    if eligible(enemy) then return enemy,"hit_"..r.victim end
+    if eligible(enemy,true) then return enemy,"hit_"..r.victim end
   end
   local first, source
   for _,owner in ipairs({npc,player}) do

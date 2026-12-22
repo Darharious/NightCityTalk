@@ -101,6 +101,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     db.execute("INSERT OR REPLACE INTO voice_service VALUES(1,strftime('%s','now'),'ready')")
     g.events.onUpdate(1.0)
     g.events.onDraw()
+    assert "Голосовой ввод готов" not in list(g.lines.values())
+    g.slot, g.prompt = "V-1", ""
+    g.pick()
+    g.events.onDraw()
     assert "Голосовой ввод готов" in list(g.lines.values())
     db.execute("UPDATE voice_service SET stamp=0")
     g.events.onUpdate(1.1)
@@ -1904,6 +1908,7 @@ boarding.execute("""
   end
   s.ride.nextEquip=s.ride.age+6
   assert(ride.update(s,player,2) and shots==3 and s.ride.fireStatus:find("via=npc_combat_target",1,true))
+  package.loaded.interactions.questReason=function(actor,ambient) if actor==enemy and not ambient then return "background scene" end end
   armed=true
   allyCombat=false
   s.ride.attackerId,s.ride.hitUntil,s.ride.victim=enemy:GetEntityID(),s.ride.age+6,"companion"

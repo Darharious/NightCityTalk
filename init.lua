@@ -1248,7 +1248,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.111 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.112 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1504,7 +1504,7 @@ registerForEvent("onUpdate", function(dt)
     local state="waiting"
     for row in db:nrows("SELECT state FROM voice_service WHERE id=1 AND stamp BETWEEN strftime('%s','now')-8 AND strftime('%s','now')+1") do state=row.state end
     if world.micState~=state then
-      world.micState,world.micSince=state,clipClock
+      world.micState=state
       trace.write("mic.service",state)
     end
   end
@@ -1775,12 +1775,6 @@ registerForEvent("onUpdate", function(dt)
   end
 end)
 registerForEvent("onDraw", function()
-  if hud and not pending and world.micState and (overlayOpen or clipClock-world.micSince<5) then
-    local labels={ready="Голосовой ввод готов",waiting="Ожидаю голосовой сервис…",no_input="Микрофон недоступен",demo="Демо: голосовой ввод выключен"}
-    ImGui.Begin("Голос NightCityTalk",ImGuiWindowFlags.AlwaysAutoResize+ImGuiWindowFlags.NoTitleBar+ImGuiWindowFlags.NoInputs)
-    ImGui.TextWrapped(labels[world.micState] or "Ожидаю голосовой сервис…")
-    ImGui.End()
-  end
   if overlayOpen then
     ImGui.Begin("Настройки NightCityTalk")
     if proxy.readySystem() then
@@ -1824,6 +1818,10 @@ registerForEvent("onDraw", function()
   if not visible then return end
   ImGui.Begin("NightCityTalk")
   ImGui.TextWrapped(status)
+  if hud and not pending then
+    local labels={ready="Голосовой ввод готов",waiting="Ожидаю голосовой сервис…",no_input="Микрофон недоступен",demo="Демо: голосовой ввод выключен"}
+    ImGui.TextWrapped(labels[world.micState or "waiting"] or labels.waiting)
+  end
   if selected then
     ImGui.Text(selected.name)
     if not pending then

@@ -1020,6 +1020,7 @@ def main():
             db.execute("UPDATE turns SET status='done',detail='Озвучка прервана.' WHERE status IN ('speaking','playable','playing')")
             print("Готово. Выберите NPC в игре.", flush=True)
             db.execute("CREATE TABLE IF NOT EXISTS voice_service(id INTEGER PRIMARY KEY,stamp INTEGER,state TEXT)")
+            previous_state=None
             refresh=0
             while True:
                 if time.monotonic()>=refresh:
@@ -1031,6 +1032,10 @@ def main():
                         except Exception:
                             state="no_input"
                     db.execute("INSERT OR REPLACE INTO voice_service VALUES(1,?,?)",(int(time.time()),state))
+                    if state!=previous_state:
+                        print({"ready":"Голосовой ввод готов", "no_input":"Микрофон недоступен",
+                               "demo":"Демо: голосовой ввод выключен"}[state], flush=True)
+                        previous_state=state
                     refresh=time.monotonic()+3
                 if not process_one(db, provider):
                     time.sleep(0.04)

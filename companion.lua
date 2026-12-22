@@ -538,11 +538,22 @@ function M.defend(attacker, reasonCode)
   local s, player = session, Game.GetPlayer()
   if not s or (s.mode ~= "follow" and s.mode ~= "wait") or s.dialogue then return end
   if not attacker or not attacker:IsNPC() or not attacker:IsActive() then return end
-  if interactions.hasTruce(attacker) or interactions.questReason(s.npc,nil,true) or interactions.questReason(attacker) then return end
+  local direct = reasonCode==nil or reasonCode=="companionDamaged" or reasonCode=="recentHit"
+  local ambient = direct and not s.npc.m_markAsQuest
+  local blocked = interactions.hasTruce(attacker) and "truce" or interactions.questReason(s.npc,ambient,true)
+    or interactions.questReason(attacker,direct and not attacker.m_markAsQuest)
+  if blocked then
+    if direct and blocked~=s.lastDefenseBlock then trace.write("defense.blocked",tostring(attacker:GetEntityID().hash).." "..blocked) end
+    s.lastDefenseBlock=blocked
+    return
+  end
+  s.lastDefenseBlock=nil
   local id = attacker:GetEntityID().hash
   if id == s.entityID.hash or id == player:GetEntityID().hash then return end
   if s.ride then
     if s.ride.seated and (reasonCode==nil or reasonCode=="companionDamaged") then
+      if s.ride.attackerId==nil or s.ride.attackerId.hash~=id then trace.write("ride.attacker",tostring(id)) end
+      s.recentHit={id=attacker:GetEntityID(),remaining=8,companion=reasonCode=="companionDamaged"}
       s.ride.attackerId=attacker:GetEntityID()
       s.ride.victim=reasonCode=="companionDamaged" and "companion" or "player"
       s.ride.hitUntil=s.ride.age+6
@@ -723,6 +734,10 @@ local function monitor(s, seconds)
     endDetached(s)
     return
   end
+  if s.recentHit then
+    s.recentHit.remaining=s.recentHit.remaining-seconds
+    if s.recentHit.remaining<=0 then s.recentHit=nil end
+  end
   if s.nativeRetry then s.nativeRetry=s.nativeRetry-seconds end
   if s.despawnAge then s.despawnAge=s.despawnAge+seconds end
   s.snapshotAge=(s.snapshotAge or 3)+seconds
@@ -818,6 +833,12 @@ local function monitor(s, seconds)
       s.awaitSeat,s.mode=nil,nil
       return perform("follow",npc)
     end
+  end
+  if not s.ride and s.recentHit and not s.defense then
+    local hit=s.recentHit
+    s.recentHit=nil
+    local enemy=Game.FindEntityByID(hit.id)
+    if enemy and (player:IsInCombat() or interactions.inCombat(enemy)) and M.defend(enemy,hit.companion and "companionDamaged" or "recentHit") then return end
   end
   if s.defense and s.defense.scenePaused then
     s.defense.scenePaused = nil
