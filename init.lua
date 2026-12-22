@@ -388,6 +388,7 @@ end
 local attachedIds = {}
 local requestedClips, clipClock = {}, 0
 local modelSetting, modelDraft, overlayOpen = "", "", false
+local speechLanguage = "ru-RU"
 -- The save contains an immutable SQLite row number. Later commands must never
 -- change the snapshot referenced by an earlier save.
 local companionFact = "nightcitytalk_companion_snapshot"
@@ -1246,7 +1247,7 @@ registerInput("nightcitytalk_mic", "NightCityTalk: удерживать для �
 end)
 registerForEvent("onInit", function()
   traceRun = trace.start(db)
-  trace.write("session.start", "NightCityTalk 0.7.107 run=" .. tostring(traceRun))
+  trace.write("session.start", "NightCityTalk 0.7.108 run=" .. tostring(traceRun))
   companion.installFearHooks()
   speechGate.install()
   local ok, err = pcall(Observe, "WorkspotGameSystem", "SendJumpToAnimEnt", function(_, actor, anim)
@@ -1418,6 +1419,8 @@ registerForEvent("onInit", function()
   db:exec("CREATE TABLE IF NOT EXISTS combat_memory (campaign TEXT, actor TEXT, kind TEXT, PRIMARY KEY(campaign,actor,kind))")
   db:exec("CREATE TABLE IF NOT EXISTS preferences (id INTEGER PRIMARY KEY, campaign TEXT NOT NULL)")
   db:exec("CREATE TABLE IF NOT EXISTS llm_settings (id INTEGER PRIMARY KEY, model TEXT NOT NULL)")
+  db:exec("CREATE TABLE IF NOT EXISTS speech_settings (id INTEGER PRIMARY KEY, language TEXT NOT NULL)")
+  for row in db:nrows("SELECT language FROM speech_settings WHERE id=1") do speechLanguage=row.language end
   for row in db:nrows("SELECT model FROM llm_settings WHERE id=1") do modelSetting, modelDraft = row.model, row.model end
   db:exec("CREATE TABLE IF NOT EXISTS voice_position (id INTEGER PRIMARY KEY, pan REAL, gain REAL)")
   db:exec("DELETE FROM voice_position")
@@ -1774,6 +1777,13 @@ registerForEvent("onDraw", function()
     if companion.target() then
       for _, seat in ipairs({{"Спереди справа","seat_front_right"},{"Сзади слева","seat_back_left"},{"Сзади справа","seat_back_right"}}) do
         if ImGui.Button(seat[1]) then playerRide(seat[2]) end
+      end
+    end
+    ImGui.TextWrapped("Язык диалога / Dialogue language: "..speechLanguage)
+    for _,lang in ipairs({{"ru-RU","Русский"},{"en-US","English"},{"de-DE","Deutsch"},
+                          {"he-IL","עברית (he-IL)"},{"kk-KZ","Қазақша"},{"uz-UZ","O‘zbekcha"}}) do
+      if ImGui.Button(lang[2]) and db:exec("INSERT OR REPLACE INTO speech_settings VALUES(1,"..quote(lang[1])..")")==0 then
+        speechLanguage=lang[1]
       end
     end
     ImGui.TextWrapped("Текстовая модель: " .. (modelSetting ~= "" and modelSetting or "по умолчанию"))

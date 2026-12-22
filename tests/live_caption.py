@@ -14,10 +14,12 @@ import transcription
 
 
 class Fixture(rpc.RecognizerServicer):
+    language = "ru-RU"
     trailing = False
     delayed = False
     def RecognizeStreaming(self, requests, context):
         opts = next(requests).session_options
+        assert list(opts.recognition_model.language_restriction.language_code)==[self.language]
         assert opts.recognition_model.audio_format.raw_audio.sample_rate_hertz == 16000
         assert next(requests).chunk.data
         if self.delayed:
@@ -58,9 +60,11 @@ with ThreadPoolExecutor(max_workers=2) as pool:
             assert dict(events)["stt.result"]["text"] == "Привет, Вик"
             assert dict(events)["stt.end_of_utterance"]["pcm_bytes"] > 0
         fixture.trailing = True
+        fixture.language = "de-DE"
         db.execute("UPDATE turns SET prompt=''")
         with patch.object(grpc, "secure_channel", return_value=grpc.insecure_channel(f"127.0.0.1:{port}")):
-            assert transcription.recognize(db, 1, "fixture", hold) == "Привет, Вик как дела"
+            assert transcription.recognize(db, 1, "fixture", hold, language="de-DE") == "Привет, Вик как дела"
+        fixture.language = "ru-RU"
         fixture.delayed, fixture.trailing, fixture.mic_closed = True, False, threading.Event()
         def release_before_cloud(db, ident, feed):
             feed(bytes(1600))

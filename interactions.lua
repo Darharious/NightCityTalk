@@ -234,26 +234,32 @@ function M.traceVehicleWeapon(npc,phase)
     ..(ok and "" or (" primaryError="..tostring(carried))))
 end
 
-function M.prepareVehicleWeapon(npc,ride)
+function M.prepareVehicleWeapon(npc,ride,atWindow)
   local actor=npc.GetEntityID and tostring(npc:GetEntityID().hash)
   local weapon,reason=inventory(npc,true,pickedFirearms[actor])
+  local fromBody=false
   if not weapon then
     local ok,carried,_,fallback=pcall(carriedFirearm,npc)
     if not ok then return reason.."; body lookup failed: "..tostring(carried) end
-    if ok and carried then
-      return equip(npc,carried) and ("requested from body "..carried.kind) or ("equip rejected "..carried.kind)
-    end
-    if fallback and ride then
-      if ride.loadoutRequested then return "awaiting loadout "..fallback.kind end
-      if equip(npc,fallback) then
-        ride.loadoutRequested=true
-        return "requested from loadout "..fallback.kind
-      end
-      return "loadout equip rejected "..fallback.kind
-    end
+    weapon=carried or (ride and fallback)
+    fromBody=carried~=nil
   end
   if not weapon then return reason end
-  return equip(npc,weapon) and ("requested "..weapon.kind) or ("equip rejected "..weapon.kind)
+  if atWindow and ride then
+    local ts=Game.GetTransactionSystem()
+    local hand=TweakDBID.new("AttachmentSlots.WeaponRight")
+    if ts:GetItemInSlot(npc,hand) then return "right hand occupied" end
+    if ride.windowEquipResult then return ride.windowEquipResult end
+    local accepted
+    if fromBody then accepted=ts:ChangeItemToSlot(npc,hand,weapon.id)
+    else accepted=ts:AddItemToSlot(npc,hand,weapon.id,true) end
+    ride.windowEquipResult=(accepted and "window slot accepted " or "window slot rejected ")..weapon.kind
+    return ride.windowEquipResult
+  end
+  if weapon.fromLoadout and ride.loadoutRequested then return "awaiting loadout "..weapon.kind end
+  if not equip(npc,weapon) then return "equip rejected "..weapon.kind end
+  if weapon.fromLoadout then ride.loadoutRequested=true end
+  return "requested "..(fromBody and "from body " or weapon.fromLoadout and "from loadout " or "")..weapon.kind
 end
 
 function M.canTryDefense(npc)

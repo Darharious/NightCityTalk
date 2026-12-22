@@ -152,6 +152,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         assert row["npc"] == "misty" and "Привет" in row["answer"]
     service.ROOT = Path(temp)
     cloud = service.Alice("test", "unused")
+    db.execute("INSERT OR REPLACE INTO speech_settings VALUES(1,'en-US')")
+    english_turn=db.execute("INSERT INTO turns(npc,campaign,prompt,status) VALUES('viktor','lang','Hello','pending')").lastrowid
+    with patch.object(cloud,"complete",side_effect=[{"text":"Привет"},{"text":"Hi there."}]), \
+            patch.object(cloud,"reply",return_value=("Привет.","","none")) as dialogue, \
+            patch.object(cloud,"speak",return_value=([], "")) as spoken, patch.object(service,"play_voice",return_value=True):
+        assert service.process_one(db,cloud)
+        assert dialogue.call_args.args[1]=="Привет" and spoken.call_args.args[1]=="Hi there."
+        assert spoken.call_args.args[3][1]=="john"
+        assert tuple(db.execute("SELECT prompt,answer,status FROM turns WHERE id=?",(english_turn,)).fetchone())==("Hello","Hi there.","done")
+    db.execute("DELETE FROM speech_settings")
+    cloud.language="ru-RU"
     previous = [{"prompt": "Пойдём со мной", "answer": "Иду.", "memory": "Ви позвал Вика с собой."}]
     karen_loot = "подбор #1: ДБ-4 «Игла» (Wea_Shotgun, 2.1 м)"
     for phrase, action, result, expected in (
@@ -1674,6 +1685,13 @@ weapons.execute("""
   assert(api.prepareVehicleWeapon(npc,ride)=="requested from loadout Wea_Rifle" and not cmd.failIfItemNotFound)
   cmd=nil
   assert(api.prepareVehicleWeapon(npc,ride)=="awaiting loadout Wea_Rifle" and not cmd)
+  local placements=0
+  ts.AddItemToSlot=function(_,owner,slot,id,priority)
+    assert(owner==npc and slot=="AttachmentSlots.WeaponRight" and id=="Wea_Rifle" and priority)
+    placements=placements+1; return true
+  end
+  assert(api.prepareVehicleWeapon(npc,ride,true)=="window slot accepted Wea_Rifle")
+  assert(api.prepareVehicleWeapon(npc,ride,true)=="window slot accepted Wea_Rifle" and placements==1)
   npc.GetEntityID=function() return {hash=42} end
   Game.FindEntityByID=function() end
   ts.GetItemQuantity=function() return 1 end

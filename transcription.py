@@ -4,13 +4,13 @@ from queue import Empty, Queue
 from cloud_trace import quiet
 
 
-def recognize(db, ident, key, record, trace=quiet):
+def recognize(db, ident, key, record, trace=quiet, language="ru-RU"):
     import grpc
     from yandex.cloud.ai.stt.v3 import stt_pb2 as stt, stt_service_pb2_grpc as rpc
 
     frames, captions = Queue(), Queue()
 
-    trace("stt.request", language="ru-RU", format="LINEAR16_PCM", sample_rate=16000, channels=1)
+    trace("stt.request", language=language, format="LINEAR16_PCM", sample_rate=16000, channels=1)
 
     def requests():
         yield stt.StreamingRequest(session_options=stt.StreamingOptions(
@@ -18,7 +18,7 @@ def recognize(db, ident, key, record, trace=quiet):
                 audio_format=stt.AudioFormatOptions(raw_audio=stt.RawAudio(
                     audio_encoding=stt.RawAudio.LINEAR16_PCM, sample_rate_hertz=16000, audio_channel_count=1)),
                 language_restriction=stt.LanguageRestrictionOptions(
-                    restriction_type=stt.LanguageRestrictionOptions.WHITELIST, language_code=["ru-RU"]),
+                    restriction_type=stt.LanguageRestrictionOptions.WHITELIST, language_code=[language]),
                 audio_processing_type=stt.RecognitionModelOptions.REAL_TIME),
             eou_classifier=stt.EouClassifierOptions(external_classifier=stt.ExternalEouClassifier())))
         total = 0
