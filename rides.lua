@@ -402,7 +402,31 @@ local function update(s, player, seconds, stop)
   if not vehicle then M.cancel(s); return false, true end
   local together = same(car or mounted(player), vehicle)
   local info = Game.GetMountingFacility():GetMountingInfoSingleWithObjects(s.npc)
-  local seated = EntityID.IsDefined(info.parentId) and info.parentId.hash==r.id.hash and info.slotId.id==r.slot
+  local linked = EntityID.IsDefined(info.parentId) and info.parentId.hash==r.id.hash
+  local actual = info.slotId and info.slotId.id
+  if linked and actual~=r.slot then
+    -- Mounting can report the vehicle before the seat, or select a different seat.
+    if r.lastSlotReport~=tostring(actual) then
+      r.lastSlotReport=tostring(actual)
+      trace.write("ride.slotPending","requested="..tostring(r.slot).." actual="..tostring(actual))
+    end
+    if not actual or s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then return true end
+    local ok,valid=pcall(function()
+      local seats=TweakDBInterface.GetVehicleRecord(vehicle:GetRecordID()):VehDataPackage():VehSeatSet()
+      for i=0,seats:GetVehSeatsCount()-1 do
+        if seats:GetVehSeatsItem(i):SeatName()==actual then return true end
+      end
+      return false
+    end)
+    if not ok or not valid then return true end
+    cancelCommand(vehicle:GetAIComponent(),r.driveCommand)
+    r.driveCommand,r.destination,r.escape=nil,nil,nil
+    -- A passenger request never authorizes driving.
+    r.asDriver=r.asDriver and actual==VehicleComponent.GetDriverSlotName()
+    r.slot=actual
+    trace.write("ride.actualSeat",tostring(actual))
+  end
+  local seated = linked and actual==r.slot
   if r.playerRequestAge then
     r.playerRequestAge=r.playerRequestAge+seconds
     if together or r.playerRequestAge>=6 then r.playerRequestAge=nil end
@@ -457,10 +481,16 @@ local function update(s, player, seconds, stop)
     end
     return true
   end
+  if not seated and (r.seated or r.lastSlotReport) and not EntityID.IsDefined(info.parentId) and math.abs(vehicle:GetCurrentSpeed())>1 then
+    if not r.movingSeatLost then trace.write("ride.seatLostMoving",tostring(r.slot)) end
+    r.movingSeatLost=true
+    return true
+  end
+  if seated then r.movingSeatLost=nil end
   if not seated and r.seated and together and not EntityID.IsDefined(info.parentId) then
     r.lostSeatAge=(r.lostSeatAge or 0)+seconds
     if r.lostSeatAge<=3 then return true end
-    if (not r.reboarded or (r.asDriver and r.escape)) and math.abs(vehicle:GetCurrentSpeed())<=1 and available(vehicle,r.slot) then
+    if (not r.reboarded or (r.asDriver and r.escape)) and math.abs(vehicle:GetCurrentSpeed())<=1 and vehicleDistance(s.npc,vehicle)<=6 and available(vehicle,r.slot) then
       local cmd=seatCommand(vehicle,r.slot,"AIMountCommand")
       if cmd and s.ai:SendCommand(cmd) then
         r.reboarded,r.seated,r.age,r.seatCommand=true,false,0,cmd
@@ -531,7 +561,7 @@ local function update(s, player, seconds, stop)
   end
   if not r.seated and s.npc:GetStanceStateFromBlackboard()~=gamedataNPCStanceState.Vehicle then
     r.poseWait=(r.poseWait or 0)+seconds
-    if r.poseWait>8 then
+    if r.poseWait>8 and math.abs(vehicle:GetCurrentSpeed())<=1 then
       trace.write("ride.poseMismatch",tostring(r.slot))
       requestExit(s.npc,vehicle,false)
       M.cancel(s)

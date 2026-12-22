@@ -1646,6 +1646,15 @@ boarding.execute("""
   local s={npc=npc,ai=ai}
   mount.slotId.id="passenger"
   assert(ride.restoreSeat(s,player) and s.ride.seated and not s.ride.asDriver and #sent==0)
+  local speed=10
+  car.GetCurrentSpeed=function() return speed end
+  mount={parentId=car:GetEntityID()}
+  assert(ride.update(s,player,1) and s.ride and #sent==0)
+  mount=nil
+  assert(ride.update(s,player,6) and events["ride.seatLostMoving"] and #sent==0)
+  mount={parentId=car:GetEntityID(),slotId={id="passenger"}}
+  assert(ride.update(s,player,1) and s.ride.seated and #sent==0)
+  speed=0
   mount.slotId.id="driver"
   player.GetMountedVehicle=function() end
   assert(ride.restoreSeat(s,player) and s.ride.asDriver and not s.ride.playerBoarded)
