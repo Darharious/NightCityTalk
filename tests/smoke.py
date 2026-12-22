@@ -1847,9 +1847,15 @@ boarding.execute("""
   npc.GetTargetTrackerComponent=function() return {GetHostileThreats=function() return {{entity=enemy}} end} end
   TargetTrackingExtension.IsThreatInThreatList=function(target,owner) return target==enemy and owner==npc end
   allyCombat,armed=true,true
+  pose=gamedataNPCStanceState.Vehicle
+  car.GetRecordID=function() return "car" end
+  TweakDBInterface={GetVehicleRecord=function(id) assert(id=="car"); return {
+    VehDataPackage=function() return {WindowsRollDown=function() return true end} end} end}
+  NPCPuppet.ChangeStanceState=function(n,state) assert(n==npc); pose=state end
   local retries=0
   AIActionHelper.TryStartCombatWithTarget=function(n,t) assert(n==npc and t==enemy); retries=retries+1; return true end
   assert(ride.update(s,player,2) and retries==1 and shots==2)
+  assert(pose=="window" and events["ride.windowCombat"])
   assert(s.ride.fireStatus:find("via=companion",1,true) and s.ride.fireStatus:find("held=WeaponRight Wea_Rifle",1,true))
   allyCombat=false
   s.ride.attackerId,s.ride.hitUntil,s.ride.victim=enemy:GetEntityID(),s.ride.age+6,"companion"

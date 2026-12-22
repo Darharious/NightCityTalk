@@ -432,6 +432,13 @@ local function vehicleEnemy(r,npc,player,api)
   return first,source
 end
 
+local function closeCombatWindow(s,r)
+  if r.windowRequested and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.VehicleWindow then
+    NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.Vehicle)
+  end
+  r.windowRequested=nil
+end
+
 local function update(s, player, seconds, stop)
   local car = player:GetMountedVehicle()
   local r = s.ride
@@ -497,6 +504,7 @@ local function update(s, player, seconds, stop)
   local left = r.playerAway >= 1.5 and (r.playerBoarded or (not r.asDriver and not r.waitForPlayer))
       and math.abs(vehicle:GetCurrentSpeed()) <= 1
   if r.exiting or left or (r.leaveRequested and math.abs(vehicle:GetCurrentSpeed())<=1) then
+    if seated then closeCombatWindow(s,r) end
     if not seated then
       if r.exiting then
         local inSeatPose=vehiclePose(s.npc)
@@ -696,7 +704,7 @@ local function update(s, player, seconds, stop)
       else allowed=vs:CanPassengersShootInCarChase(r.id) end
       local info=role.." chaseAllowed="..tostring(allowed)
       local enemy,via=vehicleEnemy(r,s.npc,player,api)
-      if not enemy then r.fireTarget=nil; return info.." no hostile target" end
+      if not enemy then closeCombatWindow(s,r); r.fireTarget=nil; return info.." no hostile target" end
       local id=enemy:GetEntityID().hash
       local held=api.vehicleWeapon(s.npc)
       if not held and r.age>=(r.nextEquip or 0) then
@@ -715,10 +723,26 @@ local function update(s, player, seconds, stop)
         r.fireTarget,r.retryFireAt=id,r.age+6
       end
       r.lastHeld=held
-      return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia).." stance="..tostring(s.npc:GetStanceStateFromBlackboard())
+      if r.fireAccepted and readCombat and npcCombat and not r.windowRequested
+          and s.npc:GetStanceStateFromBlackboard()==gamedataNPCStanceState.Vehicle then
+        if r.windowSupported==nil then
+          local record=TweakDBInterface.GetVehicleRecord(vehicle:GetRecordID())
+          local package=record and record:VehDataPackage()
+          r.windowSupported=package and package:WindowsRollDown() or false
+        end
+        if r.windowSupported then
+          NPCPuppet.ChangeStanceState(s.npc,gamedataNPCStanceState.VehicleWindow)
+          r.windowRequested=true
+          trace.write("ride.windowCombat",role.." requested target="..tostring(id))
+        end
+      end
+      return info..(r.fireAccepted and " target accepted" or " target rejected").." viaCombat="..tostring(r.fireVia)
+        .." npcCombat="..tostring(npcCombat).." windowsRollDown="..tostring(r.windowSupported)
+        .." stance="..tostring(s.npc:GetStanceStateFromBlackboard())
     end)
     if result~=r.fireStatus then trace.write(ok and "ride.combat" or "ride.combatError",tostring(result));r.fireStatus=result end
   elseif not defending then
+    closeCombatWindow(s,r)
     r.fireTarget,r.fireStatus,r.lastHeld,r.nextEquip,r.weaponRequest=nil,nil,nil,nil,nil
   end
   if r.asDriver and together then
